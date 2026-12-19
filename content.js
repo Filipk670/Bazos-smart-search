@@ -839,6 +839,62 @@ function detectMileage(normalized) {
     return best;
 }
 
+// Pořadí zdrojů určuje, který rok se použije pro filtr i štítek.
+const YEAR_LABELS = {
+    production: "Rok výroby",
+    registration: "První registrace",
+    model: "Modelový rok",
+    stated: "Uvedený rok",
+    title: "Rok z nadpisu",
+    date: "Datum bez upřesnění"
+};
+
+function selectYear(years) {
+    const yearSource = Object.keys(YEAR_LABELS).find(key => years[key] != null) ?? null;
+    return { years, yearSource, year: yearSource ? years[yearSource] : null };
+}
+
+function detectYears(normalized, title) {
+    const years = {};
+    const description = normalized.startsWith(title) ? normalized.slice(title.length) : normalized;
+    // Nadpis a popis zpracujeme zvlášť, aby se kontext nepřenášel přes jejich hranici.
+    for (const [part, isTitle] of [[title, true], [description, false]]) {
+        const text = part.replace(/\s+/g, " ").replace(/\b(rv|my)(?=\d{4}\b)/g, "$1 ");
+        const dates = /(?<![a-z0-9])(?:(?:(\d{1,2})\s*[./-]\s*)?(0?[1-9]|1[0-2])\s*[./-]\s*)?((?:19|20)\d{2})(?![a-z0-9])/g;
+        let previousEnd = 0;
+        for (const match of text.matchAll(dates)) {
+            const [, day, month, rawYear] = match;
+            const year = Number(rawYear);
+            const before = text.slice(previousEnd, match.index).split(/[,;!?]/).pop()
+                .trim().replace(/[\s:=(–-]+$/, "");
+            previousEnd = match.index + match[0].length;
+            if (!isPlausibleYear(year)) continue;
+            const after = text.slice(previousEnd).trimStart();
+            if (/^(?:km\b|kc\b|eur\b|€|ccm\b|cm[³3]|cc\b|kw\b|[,.]-)/.test(after)) continue;
+
+            let source;
+            if (/\b(?:r\.?\s*v\.?|rok vyroby|vyroben[oaey]?|vyroba)(?: v roce)?$/.test(before)) {
+                source = "production";
+            } else if (/\b(?:registrace|registrovan[oaey]?|(?:do|v) provozu)(?: od| v roce)?$/.test(before)) {
+                source = "registration";
+            } else if (/\b(?:modelovy rok|modelovy rocnik|my)$/.test(before)) {
+                source = "model";
+            } else {
+                if (day || (before === "/" && /\bstk\b[^,;!?]*$/.test(text.slice(0, match.index)))) continue;
+                if (/\b(?:stk|technick\w*|emise|servis\w*|vymen\w*|rozvod\w*|olej\w*|oprava|vlozen\w*|pridan\w*|aktualizovan\w*|najeto|najezd|cena|registrace)\b/.test(before)) continue;
+                if (year === 2008 && /\bpeugeot(?: e)?$/.test(before)) continue;
+                if (year === 2000 && /\bhonda s$/.test(before)) continue;
+                if (/\b(?:rok|rocnik)$/.test(before)) source = "stated";
+                else if (month) source = "date";
+                else if (isTitle) source = "title";
+                else continue;
+            }
+            years[source] ??= year;
+        }
+    }
+    return selectYear(years);
+}
+
 // Extrakce výkonu, paliva, roku výroby, nájezdu (km) a objemu (ccm) z textu inzerátu
 function analyzeAdText(text, titleText = "") {
     // Odstraníme datum vložení inzerátu, např. "[29.10. 2026]", aby nepletlo rok výroby
@@ -848,7 +904,6 @@ function analyzeAdText(text, titleText = "") {
     const normalized = normalizeText(cleanText);
 
     let powerKw = null;
-    let year = null;
     let ccm = null;
     let ccmInferred = false;
     let match;
@@ -877,36 +932,9 @@ function analyzeAdText(text, titleText = "") {
         }
     }
 
-// 3. Rok výroby
-    // Vymažeme zmínky o STK / technické (např. "STK 09/2027", "STK do 2028", "technická do 5/2026"), aby nepletly rok výroby
-    const stripStk = (str) =>
-        str.replace(/\b(?:stk|technick[áa]|emise)\b[^.,;\n]{0,20}?\b(?:\d{1,2}\s*[\/.]\s*)?(?:19|20)\d{2}\b/giu, " ");
-    const yearText = stripStk(cleanText);
-    const yearTitle = stripStk(cleanTitle);
-
-    // a) Nejvyšší priorita: jasné slovní označení (r.v., rok výroby, vyrobeno, do provozu)
-    const explicitYearMatch = yearText.match(
-        /(?:\br\.?\s*v\.?|\brok(?:\s+v[ýy]roby)?|vyrobeno|do\s+provozu)\s*:?\s*(\d{4})(?!\d)/iu
-    );
-    if (explicitYearMatch && isPlausibleYear(parseInt(explicitYearMatch[1], 10))) {
-        year = parseInt(explicitYearMatch[1], 10);
-    }
-    // b) Formát MM/RRRR (už očištěný od STK)
-    if (year === null) {
-        const monthYearMatch = yearText.match(/\b(?:0?[1-9]|1[0-2])\s*\/\s*(\d{4})(?!\d)/u);
-        if (monthYearMatch && isPlausibleYear(parseInt(monthYearMatch[1], 10))) {
-            year = parseInt(monthYearMatch[1], 10);
-        }
-    }
-    // c) Holý rok v nadpisu (očištěný od STK), např. "Toyota Avensis 1.8 VVT-i, 2003"
-    if (year === null) {
-        for (const m of yearTitle.matchAll(/(?<!\d)(\d{4})(?!\d)/g)) {
-            if (isPlausibleYear(parseInt(m[1], 10))) {
-                year = parseInt(m[1], 10);
-                break;
-            }
-        }
-    }
+    // 3. Rok výroby
+    const yearInfo = detectYears(normalized, normalizeText(cleanTitle));
+    const year = yearInfo.year;
 
     // 4. Nájezd v km
     const mileage = detectMileage(normalized);
@@ -944,7 +972,7 @@ function analyzeAdText(text, titleText = "") {
     }
 
     const classification = classifyAd(normalized, cleanTitle, year, mileageKm, powerKw);
-    return { powerKw, year, mileage, mileageKm, ccm, ccmInferred, detectedFuels, classification };
+    return { powerKw, ...yearInfo, mileage, mileageKm, ccm, ccmInferred, detectedFuels, classification };
 }
 
 // Najde objem motoru podle názvu modelu v už normalizovaném textu inzerátu
@@ -1242,7 +1270,14 @@ function buildBadges(stats, vin = null) {
         container.appendChild(tag);
     };
 
-    if (stats.year !== null) add("bss-tag-year", `📅 ${stats.year}`);
+    if (stats.year !== null) {
+        const source = stats.yearSource;
+        const prefix = source === "registration" || source === "model" ? YEAR_LABELS[source] + " " : "";
+        const details = Object.keys(YEAR_LABELS)
+            .filter(key => stats.years[key] != null)
+            .map(key => `${YEAR_LABELS[key]}: ${stats.years[key]}`);
+        add("bss-tag-year", `📅 ${prefix}${stats.year}`, details.join("\n"));
+    }
     if (stats.powerKw !== null) add("bss-tag-power", `⚡ ${stats.powerKw} kW`);
     if (stats.ccm !== null) {
         add(
@@ -1379,7 +1414,7 @@ function mergeStats(listStats, detailStats) {
     const pick = (key) => (detailStats[key] !== null ? detailStats[key] : listStats[key]);
     return {
         powerKw: pick("powerKw"),
-        year: pick("year"),
+        ...selectYear({ ...listStats.years, ...detailStats.years }),
         mileage,
         mileageKm: mileage?.min ?? null,
         ccm: pick("ccm"),

@@ -42,6 +42,7 @@ Testy vyžadují Node.js a fungují bez připojení k Bazoši i bez instalace ba
 ```sh
 node tests/classification.cjs
 node tests/mileage.cjs
+node tests/year.cjs
 ```
 
 U neúplného nájezdu jako `396xxx` se zobrazí rozsah ≈ 396 000–396 999 km. Pokud limit leží uvnitř rozsahu a část možných hodnot ho překračuje, inzerát se zobrazí jen při zapnuté volbě pro chybějící údaje a nejistý nájezd. Zápisy jako `185k` bez jednotky vyžadují souvislost s nájezdem, aby se nezaměnily s cenou.
