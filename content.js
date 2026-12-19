@@ -1178,6 +1178,12 @@ function parsePowerLimit(value) {
 // V rámci stejného zdroje má přímý údaj v kW přednost před přepočtem.
 function preferredPower(first, second) {
     if (!first || (second?.unit === "kw" && first.unit !== "kw")) return second;
+    // „TCe 90,67 kW“ může spojit označení motoru a výkon. Čárku bereme
+    // jako oddělovač jen tehdy, když další údaj v kW potvrzuje druhé číslo.
+    if (first.unit === "kw" && second?.unit === "kw") {
+        const suffix = first.excerpt?.match(/,([1-9]\d{1,2})\s*kw$/i);
+        if (suffix && Number(suffix[1]) === second.kw) return second;
+    }
     return first;
 }
 
