@@ -46,11 +46,28 @@ node tests/year.cjs
 node tests/fuel.cjs
 node tests/power.cjs
 node tests/models.cjs
+node tests/ccm.cjs
 ```
 
 U neúplného nájezdu jako `396xxx` se zobrazí rozsah ≈ 396 000–396 999 km. Pokud limit leží uvnitř rozsahu a část možných hodnot ho překračuje, inzerát se zobrazí jen při zapnuté volbě pro chybějící údaje a nejistý nájezd. Zápisy jako `185k` bez jednotky vyžadují souvislost s nájezdem, aby se nezaměnily s cenou.
 
 Výkon lze zadat s desetinnou čárkou i tečkou. Filtr porovnává nezaokrouhlené hodnoty. PS a „koně“ chápe jako metrické koňské síly, HP jako mechanické. Při zápisu „v TP 35 kW, otevřená na 55 kW“ zobrazí oba údaje a filtruje podle výkonu uváděného prodejcem (55 kW).
+
+## Objem motorek
+
+Údaj s jednotkou cm³, cm3, ccm nebo cc má přednost před katalogovým odhadem i po načtení detailu. Odhad poznáte podle ≈. U modelů s více generacemi rozhoduje modelový rok, poté rok výroby nebo rok uvedený v nabídce. Samotná registrace nestačí. Pokud chybí použitelný rok i jednoznačná varianta, objem zůstane neznámý.
+
+U MT-03 platí dosavadní pravidlo do roku 2014 včetně 660 cm³ a od roku 2016 včetně 321 cm³. Pro rok 2015 se objem neodhaduje. U dalších modelů používáme následující podklady výrobců.
+
+| Model | Podklady pro rozlišení generací |
+|---|---|
+| Yamaha MT-09 | Evropské tabulky uvádějí [847 cm³ pro rok 2020](https://cdn2.yamaha-motor.eu/prod/product-assets/2020/MT09/Factsheets/2020-MT09_en.pdf#page=4) a [890 cm³ pro rok 2021](https://cdn2.yamaha-motor.eu/prod/product-assets/2021/MT09/Factsheets/2021-MT09_en.pdf#page=4). |
+| Yamaha XSR900 | Od [první generace s 847 cm³](https://cdn2.yamaha-motor.eu/prod/product-assets/2016/XS850/Factsheets/2016-XS850_en.pdf#page=4) k [890 cm³ od roku 2022](https://cdn2.yamaha-motor.eu/prod/product-assets/2022/XS850/Factsheets/2022-XS850_en-GB.pdf#page=4). |
+| Honda Africa Twin | [Historie generací](https://www.honda.co.uk/engineroom/events/motorcycle-live-2019/africa-twin/) a údaje pro [XRV650 a XRV750](https://global.honda/en/AfricaTwin/history/stories/1990/), [CRF1000L](https://www.honda.co.uk/content/dam/local/uk/brochures/motorcycles/MC-BROCHURE%20ADVENTURE%20WEB%20PDF%2016YM.pdf#page=5) a [CRF1100L](https://www.honda.co.uk/content/dam/local/uk/brochures/motorcycles/19YMBrochures/Book_AfricaTwin2020_LR.pdf#page=8). |
+| KTM 390 Duke | [373 cm³ pro rok 2023](https://www.ktm.com/en-cy/models/naked-bike/2023-ktm-390-duke/technical-specifications.html) a [398,7 cm³ od roku 2024](https://www.ktm.com/en-ie/models/naked-bike/2024-ktm-390-duke.html). |
+| KTM 390 Adventure | [373,2 cm³ pro rok 2024](https://press.ktm.com/news-the-2024-ktm-390-adventure-brings-new-colourways-along-for-the-ride?id=188417&l=uk&menueid=5904) a [398,7 cm³ u nové generace R](https://press.ktm.com/news-ktm-390-adventure-r?id=221158&l=japan&menueid=7004). |
+| Triumph Street Triple | [Starší motor přibližně 675 cm³](https://www.triumphmotorcycles.co.uk/media-library/512C16C539124EC4A92BE0FBB761D8C8.pdf#page=145), [nová generace 765 cm³ v roce 2017](https://www.triumphmotorcycles.co.uk/our-story/brand-timeline) a [souběžné varianty S včetně 660 cm³](https://media.triumphmotorcycles.co.uk/image/upload/q_auto:eco/sitecoremedialibrary/media-library/files/central-marketing-team/tyre%20selector/issue%2029/ts_jp_29.pdf#page=17). |
+| Triumph Speed Triple | [Generace 1050 a 1200 podle ročníku](https://media.triumphmotorcycles.co.uk/image/upload/q_auto:eco/sitecoremedialibrary/media-library/files/central-marketing-team/tyre%20selector/issue%2029/ts_jp_29.pdf#page=16) a [objem 1160 cm³ u 1200 RS](https://www.triumphmotorcycles.co.uk/motorcycles/roadsters/speed-triple/speed-triple-1200-rs). |
 
 ## 📄 Licence
 

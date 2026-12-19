@@ -499,17 +499,36 @@ const MOTO_DATA = {
 };
 
 // Orientační objem motoru (ccm) podle názvu modelu.
-// Použije se jen tehdy, když objem není v inzerátu uveden (u štítku se zobrazí jako "~").
-// Hodnoty jsou katalogové a orientační; u některých verzí/ročníků se můžou lišit.
+// Použije se jen tehdy, když objem není v inzerátu uveden (štítek s ≈).
+// Katalogové odhady v cm³. Rozmezí platí včetně obou mezí.
+// U více generací vyžadujeme rok nebo jednoznačné označení varianty.
 const MOTO_CCM = {
     // CFMoto
     "300NK": 292, "450SR": 449, "450MT": 449, "650NK": 649, "650MT": 649, "700MT": 693, "700CL-X": 693, "800NK": 799, "800MT": 799,
     // Yamaha
-    "MT-03": 321, "MT-07": 689, "MT-09": 889, "MT-10": 998, "MT-125": 125, "YZF-R1": 998, "YZF-R3": 321, "YZF-R6": 599, "YZF-R125": 125,
-    "XSR700": 689, "XSR900": 888, "Tenere 700": 689, "Tracer 7": 689, "Tracer 9": 890,
+    "MT-03": [
+        { to: 2014, ccm: 660 },
+        { from: 2016, ccm: 321 }
+    ],
+    "MT-09": [
+        { from: 2014, to: 2020, ccm: 847 },
+        { from: 2021, ccm: 890 }
+    ],
+    "XSR900": [
+        { from: 2016, to: 2021, ccm: 847 },
+        { from: 2022, ccm: 890 }
+    ],
+    "MT-07": 689, "MT-10": 998, "MT-125": 125, "YZF-R1": 998, "YZF-R3": 321, "YZF-R6": 599, "YZF-R125": 125,
+    "XSR700": 689, "Tenere 700": 689, "Tracer 7": 689, "Tracer 9": 890,
     // Honda
     "CB 500": 471, "CB 650": 649, "CB 1000R": 998, "CBR 125": 125, "CBR 500R": 471, "CBR 650": 649, "CBR 1000RR": 999,
-    "CBF 600": 599, "CB 600F Hornet": 599, "CB 750 Hornet": 755, "NC 750": 745, "Africa Twin": 1084, "PCX 125": 125,
+    "CBF 600": 599, "CB 600F Hornet": 599, "CB 750 Hornet": 755, "NC 750": 745, "PCX 125": 125,
+    "Africa Twin": [
+        { from: 1988, to: 1989, ccm: 647, variant: /\bxrv[ -]?650\b/ },
+        { from: 1990, to: 2003, ccm: 742, variant: /\bxrv[ -]?750t?\b/ },
+        { from: 2016, to: 2019, ccm: 998, variant: /\bcrf[ -]?1000\s?l\b/ },
+        { from: 2020, ccm: 1084, variant: /\bcrf[ -]?1100\s?l\b/ }
+    ],
     // Kawasaki
     "Z125": 124, "Z400": 399, "Z650": 649, "Z750": 748, "Z900": 948, "Z900RS": 948, "Z1000": 1043, "Ninja 400": 399,
     "Ninja 650": 649, "ZX-6R": 636, "ZX-10R": 998, "Versys 650": 649, "Versys 1000": 1043, "ER-6n": 649, "KLE 500": 498,
@@ -518,10 +537,27 @@ const MOTO_CCM = {
     // BMW
     "G 310 R": 313, "G 310 GS": 313, "F 750 GS": 853, "F 850 GS": 853, "F 900 R": 895, "F 900 XR": 895, "R 1250 GS": 1254, "S 1000 RR": 999,
     // KTM
-    "Duke 125": 124, "Duke 390": 373, "Duke 690": 693, "Duke 790": 799, "Duke 890": 889, "Super Duke 1290": 1301,
-    "Adventure 390": 373, "Adventure 790": 799, "Adventure 890": 889, "Adventure 1290": 1301, "Enduro 690": 693, "SMC 690": 693,
+    "Duke 390": [
+        { from: 2013, to: 2023, ccm: 373 },
+        { from: 2024, ccm: 398.7 }
+    ],
+    "Adventure 390": [
+        { from: 2020, to: 2024, ccm: 373.2 },
+        { from: 2025, ccm: 398.7 }
+    ],
+    "Duke 125": 124, "Duke 690": 693, "Duke 790": 799, "Duke 890": 889, "Super Duke 1290": 1301,
+    "Adventure 790": 799, "Adventure 890": 889, "Adventure 1290": 1301, "Enduro 690": 693, "SMC 690": 693,
     // Triumph
-    "Street Triple": 765, "Speed Triple": 1160, "Tiger 900": 888, "Tiger 1200": 1160, "Trident 660": 660,
+    "Street Triple": [
+        { from: 2007, to: 2016, ccm: 674.8, variant: /\bstreet\s?triple\s?675\b/ },
+        { from: 2017, ccm: 765, variant: /\bstreet\s?triple\s?765\b/ },
+        { from: 2017, ccm: 660, variant: /\bstreet\s?triple(?: s)?\s?660\b/, requires: /\bstreet\s?triple s\b/ }
+    ],
+    "Speed Triple": [
+        { from: 2005, to: 2020, ccm: 1050, variant: /\bspeed\s?triple\s?1050\b/ },
+        { from: 2021, ccm: 1160, variant: /\bspeed\s?triple\s?1200\b/ }
+    ],
+    "Tiger 900": 888, "Tiger 1200": 1160, "Trident 660": 660,
     // Aprilia
     "RS 125": 125, "RS 660": 659, "Tuono 125": 125, "Tuono 660": 659
 };
@@ -612,11 +648,16 @@ const lexusCodes = Object.fromEntries(
 
 // Číslo v dotazu na server zůstává stejné. Místně odlišíme rok a delší název.
 const MODEL_CONTEXT_PATTERNS = {
+    "XSR900": [modelCode("xsr[ -]?900")],
     "2008": [modelCode("peugeot(?: model)?[ -]+(?:e[ -]?)?2008"), "^e-2008\\b"],
     "350": [modelNum("350(?![ -]?ohc)" + MODEL_WORD_END)]
 };
 
 const MODEL_ALIASES = {
+    // Motorky – tovární označení a opačné pořadí čísla a názvu.
+    "Africa Twin": [modelCode("africa[ -]?twin"), ...MOTO_CCM["Africa Twin"].map(row => row.variant.source)],
+    "Duke 390": [modelCode("duke[ -]?390|390[ -]?duke")],
+    "Adventure 390": [modelCode("adventure[ -]?390|390[ -]?adventure")],
     // ŠKODA
     "Octavia": ["octavi[aei]", "oktavi[aei]", "oktavka", "laura", modelCode("1[uz]|5e|o[1-4]")],
     "Superb": ["superb", modelCode("3[tuv]|s[1-4]")],

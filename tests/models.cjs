@@ -74,7 +74,8 @@ for (const title of ["Yamaha MT-07", "Yamaha MT07", "Yamaha MT 07"]) {
     assert.equal(moto.evaluateSingleAd(listing(title), { brand: "yamaha", model: "MT-07" }, [], []), true);
 }
 assert.equal(moto.evaluateSingleAd(listing("Yamaha MT-09", "Výměna za MT-07"), { model: "MT-07" }, [], []), false);
-assert.equal(moto.analyzeAdText("MT-09, výměna za MT-07").ccm, 889);
+assert.equal(moto.analyzeAdText("MT-09, výměna za MT-07").ccm, null);
+assert.equal(moto.analyzeAdText("MT-09 r.v. 2019, výměna za MT-07").ccm, 847);
 
 // Spuštění skutečné obsluhy tlačítka se simulovanou navigací, bez požadavků na Bazoš.
 function search(app, brand, model) {

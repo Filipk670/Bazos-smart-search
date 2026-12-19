@@ -1060,8 +1060,6 @@ function analyzeAdText(text, titleText = "") {
     const normalized = normalizeText(cleanText);
 
     const { power, powerKw } = detectPower(normalized);
-    let ccm = null;
-    let ccmInferred = false;
 
     // 3. Rok výroby
     const yearInfo = detectYears(normalized, normalizeText(cleanTitle));
@@ -1072,41 +1070,63 @@ function analyzeAdText(text, titleText = "") {
     const mileageKm = mileage?.min ?? null;
 
     // 5. Objem v ccm (jen motorky)
-    if (IS_MOTO) {
-        const ccmMatch = cleanText.match(/(?<!\d)(\d{2,4})\s*(?:ccm|cm3|cm³|cc)/iu);
-        if (ccmMatch) {
-            const val = parseInt(ccmMatch[1], 10);
-            if (val >= 49 && val <= 2500) ccm = val;
-        }
-        // Když objem v textu není, odhadneme ho podle názvu modelu (tabulka MOTO_CCM v data.js)
-        if (ccm === null) {
-            const inferred = inferCcmFromModel(normalized, year);
-            if (inferred !== null) {
-                ccm = inferred;
-                ccmInferred = true;
-            }
-        }
-    }
+    const volume = IS_MOTO ? detectCcm(normalized, yearInfo) : { ccm: null, ccmInferred: false };
 
     // 6. Palivo (jen auta)
     const fuels = detectFuels(normalized, normalizeText(cleanTitle));
 
     const classification = classifyAd(normalized, cleanTitle, year, mileageKm, powerKw);
-    return { power, powerKw, ...yearInfo, mileage, mileageKm, ccm, ccmInferred, ...fuels, classification };
+    return { power, powerKw, ...yearInfo, mileage, mileageKm, ...volume, ...fuels, classification };
 }
 
-// Najde objem motoru podle názvu modelu v už normalizovaném textu inzerátu
+// Varianta (např. CRF1000L) může určit generaci i bez roku.
 function inferCcmFromModel(normalizedText, year = null) {
     const offered = offeredModelText(normalizedText);
-    if (matchesOfferedModel(offered, "MT-03")) {
-        if (year !== null && year <= 2014) return 660;
-        if (year !== null && year >= 2016) return 321;
-        return null; // pokud rok nevíme, raději neodhadujeme
-    }
-    for (const [model, ccm] of Object.entries(MOTO_CCM)) {
-        if (matchesOfferedModel(offered, model)) return ccm;
+    // Samotný rozsah „2020/2021“ generaci neurčuje. Samostatný rok z detailu ano.
+    const withoutRanges = offered.replace(/\b(?:19|20)\d{2}\s*[-–/]\s*(?:19|20)\d{2}\b/g, "");
+    if (year != null && offered.includes(String(year)) && !withoutRanges.includes(String(year))) year = null;
+    for (const [model, spec] of Object.entries(MOTO_CCM)) {
+        if (!matchesOfferedModel(offered, model)) continue;
+        if (typeof spec === "number") return spec;
+
+        const variants = spec.filter(row => row.variant?.test(offered));
+        if (variants.length > 1) return null;
+        if (year == null) return variants[0]?.ccm ?? null;
+        const candidates = (variants.length ? variants : spec).filter(row =>
+            (row.from == null || year >= row.from) && (row.to == null || year <= row.to) &&
+            (variants.length || !row.requires || row.requires.test(offered)));
+        return candidates.length === 1 ? candidates[0].ccm : null;
     }
     return null;
+}
+
+function detectCcm(text, yearInfo) {
+    const offered = offeredModelText(text);
+    // Údaj o objemu může být desetinný nebo s mezerou mezi tisíci a stovkami.
+    const pattern = /(?<!\d)(?<!\d[.,])(\d\s\d{3}|\d{2,4})(?:[.,](\d+))?\s*(?:ccm|cm[³3]|cc)(?![a-z0-9])/g;
+    for (const [, whole, fraction] of offered.matchAll(pattern)) {
+        const ccm = Number(whole.replace(/\s/g, "") + "." + (fraction ?? "0"));
+        if (ccm >= 49 && ccm <= 2500) return { ccm, ccmInferred: false };
+    }
+
+    // Datum registrace může být opožděné. Při změně generace rozhoduje modelový rok.
+    return estimateCcm(offered, yearInfo);
+}
+
+function estimateCcm(text, yearInfo) {
+    const { model, production, stated, title } = yearInfo.years;
+    const ccm = inferCcmFromModel(text, model ?? production ?? stated ?? title);
+    return { ccm, ccmInferred: ccm !== null, ccmText: text };
+}
+
+function mergeCcm(list, detail, yearInfo) {
+    if (!IS_MOTO) return { ccm: null, ccmInferred: false };
+    // Údaj s jednotkou má i ve výpisu přednost před katalogovým odhadem z detailu.
+    for (const stats of [detail, list]) {
+        if (stats.ccm !== null && !stats.ccmInferred) return { ccm: stats.ccm, ccmInferred: false };
+    }
+    // Rok a model mohou být v různých částech inzerátu.
+    return estimateCcm([detail.ccmText, list.ccmText].join("\n"), yearInfo);
 }
 
 function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
@@ -1408,8 +1428,8 @@ function buildBadges(stats, vin = null) {
     if (stats.ccm !== null) {
         add(
             "bss-tag-ccm",
-            `🔧 ${stats.ccmInferred ? "~" : ""}${stats.ccm} ccm`,
-            stats.ccmInferred ? "Odhad podle názvu modelu – objem není v inzerátu" : ""
+            `🔧 ${stats.ccmInferred ? "≈ " : ""}${stats.ccm.toLocaleString("cs-CZ")} cm³`,
+            stats.ccmInferred ? "Katalogový odhad podle modelu a dostupných údajů o generaci" : ""
         );
     }
     stats.detectedFuels.forEach((key) => add("bss-tag-fuel", `⛽ ${FUEL_PATTERNS[key].label}`));
@@ -1537,14 +1557,13 @@ async function fetchDetailText(url) {
 function mergeStats(listStats, detailStats) {
     const mileage = (listStats.mileage?.priority ?? 0) > (detailStats.mileage?.priority ?? 0)
         ? listStats.mileage : detailStats.mileage;
-    const pick = (key) => (detailStats[key] !== null ? detailStats[key] : listStats[key]);
+    const yearInfo = selectYear({ ...listStats.years, ...detailStats.years });
     return {
         ...mergePower(listStats.power, detailStats.power),
-        ...selectYear({ ...listStats.years, ...detailStats.years }),
+        ...yearInfo,
         mileage,
         mileageKm: mileage?.min ?? null,
-        ccm: pick("ccm"),
-        ccmInferred: detailStats.ccm !== null ? detailStats.ccmInferred : listStats.ccmInferred,
+        ...mergeCcm(listStats, detailStats, yearInfo),
         ...combineFuels(detailStats, listStats),
         classification: detailStats.classification.kind === "unknown"
             ? listStats.classification : detailStats.classification,
