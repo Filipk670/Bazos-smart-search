@@ -1,11 +1,11 @@
-// Bazoš Smart Search – content script (v0.7)
+// Bazoš Smart Search – content script
 
 const IS_MOTO = window.location.hostname === "motorky.bazos.cz";
 const ACTIVE_DATA = IS_MOTO ? MOTO_DATA : CAR_DATA;
 const STORAGE_KEY = IS_MOTO ? "bss_moto_filters" : "bss_car_filters";
 const AUTOFETCH_KEY = IS_MOTO ? "bss_moto_autofetch" : "bss_car_autofetch";
 
-const APP_VERSION = "0.7";
+const APP_VERSION = globalThis.chrome?.runtime?.getManifest?.().version;
 const MIN_YEAR = 1970;
 const SLIDER_MIN_YEAR = 1999;
 const MAX_YEAR = new Date().getFullYear();
@@ -14,8 +14,12 @@ const REQUEST_DELAY_MS = 800; // pauza mezi načítáním stránek, aby to nepů
 const AUTO_FETCH_THRESHOLD = 6; // při automatickém dotahování chceme alespoň tolik vyhovujících
 const MAX_PAGES_PER_SCAN = 12;
 
-let currentOffset = 0;
-let isFetchingMore = false;
+let paginationState = null;
+const visitedPages = new Set();
+let activeSearch;
+let searchId = 0;
+const PAUSE_KEY = "bss_requests_paused_until";
+let pausedUntil = 0;
 let noMorePages = false;
 const seenAdUrls = new Set();
 
@@ -27,12 +31,46 @@ const BAZOS_MENU_PATHS = new Set([
     "/suzuki/", "/skoda/", "/toyota/", "/volkswagen/", "/volvo/",
 ]);
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms, signal) {
+    return new Promise(resolve => {
+        if (signal.aborted) return resolve();
+        const cancel = () => { clearTimeout(timer); resolve(); };
+        signal.addEventListener("abort", cancel, { once: true });
+        const timer = setTimeout(() => {
+            signal.removeEventListener("abort", cancel);
+            resolve();
+        }, ms);
+    });
+}
+
+function startSearch(filters) {
+    activeSearch?.controller.abort();
+    const btn = document.getElementById("bss-load-more-btn");
+    if (btn?.disabled && !noMorePages) {
+        btn.disabled = false;
+        btn.textContent = "Načíst další inzeráty";
+    }
+    activeSearch = {
+        id: ++searchId, filters: Object.freeze({ ...filters }), controller: new AbortController(),
+        queue: [], skipped: new Set(), loadingPages: false, loadingDetails: false
+    };
+    return activeSearch;
+}
+
+function pauseRequests(response) {
+    const header = response?.headers?.get("Retry-After");
+    const deadline = header && !isNaN(Number(header)) ? Date.now() + Number(header) * 1000 : Date.parse(header);
+    pausedUntil = Math.max(pausedUntil, Date.now() + 60000, deadline || 0);
+    try { sessionStorage.setItem(PAUSE_KEY, String(pausedUntil)); } catch {}
+    updateStatusText();
+}
 
 // Text viditelného obsahu bez <script>, <style>, <noscript> a <template> (jinak by se do textu dostala čísla z kódu stránky)
 function visibleTextOf(el) {
     const clone = el.cloneNode(true);
-    clone.querySelectorAll("script, style, noscript, template").forEach((node) => node.remove());
+    clone.querySelectorAll("script, style, noscript, template, nav, form, [hidden], .velikost, .ztop, .paction, .teldetail, .listadvlevo, .listadvpravo, .inzeraty, .inzeratycena, .bss-ad-badges").forEach(node => node.remove());
+    clone.querySelectorAll("br").forEach(node => node.replaceWith(" "));
+    clone.querySelectorAll("p, div, li").forEach(node => node.after(" "));
     return clone.textContent.replace(/\s+/g, " ").trim();
 }
 
@@ -57,31 +95,107 @@ function normalizeText(str) {
         .replace(/[̀-ͯ]/g, "");
 }
 
-function parseKeywords(str) {
-    return str
-        .split(",")
-        .map((w) => normalizeText(w.trim()))
-        .filter(Boolean);
+// Čárka odděluje výrazy pouze mimo uvozovky. Uvozovky zároveň vypínají
+// rozšíření o synonyma pro konkrétní výraz.
+function parseKeywords(str = "") {
+    const parts = str.replace(/[„“”]/g, '"').match(/(?:"[^"]*"|[^,"])+/g) ?? [];
+    return parts.map(part => normalizeText(part.trim()).replace(/\s+/g, " "))
+        .filter(part => part && part !== '""' && part !== '" "');
+}
+
+const KEYWORD_GROUPS = [
+    ["tazne zarizeni", "tazne", "koule", "tazny hak", "taznym zarizenim", "tazneho zarizeni"],
+    ["automaticka prevodovka", "automat", "automatickou prevodovkou", "automatickou prevodovku"],
+    ["4x4", "4×4", "4 x 4", "awd", "4wd", "pohon vsech kol", "quattro", "4motion"],
+    ["klimatizace", "klimatizaci", "klima", "climatronic", "a/c"]
+];
+
+function keywordAlternatives(term) {
+    const group = KEYWORD_GROUPS.find(words => words.includes(term));
+    if (!group) return [term];
+    // Obecný dotaz zahrnuje konkrétní převodovky. Požadavek na DSG nesplní CVT.
+    if (group.includes("automat")) return [...group, "dsg", "cvt", "tiptronic", "s tronic"];
+    return group;
+}
+
+function isNegatedKeyword(text, start, end) {
+    // Omezíme dosah záporu na blízké okolí ve stejné větě.
+    const before = text.slice(Math.max(0, start - 80), start);
+    const after = text.slice(end, end + 45);
+    const denial = /\b(?:bez|nema|nemam|nemame|neni|nejsou|nebyl[aoiy]?|chybi|nikoliv?|ne|nefunkcni|zadn[eyai]|postrada)(?:\s+(?:ani|to|nikdy|vubec|zadn[eyai]|funkcni(?:ho)?|automaticke|manualni|dvouzonove))?\s*$/;
+    if (denial.test(before)) return true;
+    if (/\b(?:bez|nema|chybi)\s+\w+(?:\s+(?:ani|a|nebo)\s+\w+)*\s+(?:ani|a|nebo)\s+$/u.test(before)) return true;
+    return /^\s*[:=–-]?\s*(?:ne|nema|neni(?!\s+problem)|chybi|nefunguje|(?:je\s+)?nefunkcni|nebyl[aoiy]?|mimo provoz)\b/.test(after);
+}
+
+function findKeyword(text, term, synonyms) {
+    const quoted = /^"(.+)"$/.exec(term);
+    const phrases = quoted ? [quoted[1].trim()] : synonyms ? keywordAlternatives(term) : [term];
+    const pattern = phrases.map(phrase => phrase.split(" ").map(escapeRegex).join("\\s+")).join("|");
+    const re = new RegExp("(?<![\\p{L}\\p{N}])(?:" + pattern + ")(?![\\p{L}\\p{N}])", "gu");
+    for (const hit of text.matchAll(re)) {
+        if (!isNegatedKeyword(text, hit.index, hit.index + hit[0].length)) return hit;
+    }
+    return null;
+}
+
+function checkKeywords(text, filters, required = parseKeywords(filters.keywordsIn), excluded = parseKeywords(filters.keywordsOut)) {
+    const hits = new Map();
+    for (const term of [...required, ...excluded]) {
+        const hit = findKeyword(text, term, filters.keywordSynonyms);
+        if (hit) hits.set(term, hit);
+    }
+    const found = term => hits.has(term);
+    const satisfied = !required.length || (filters.keywordMode === "any" ? required.some(found) : required.every(found));
+    return { hits, satisfied, blocked: excluded.some(found), hasExclusions: excluded.length > 0 };
 }
 
 function escapeRegex(str) {
     return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-// Model se hledá jako celé slovo: "A1" nesedí na "A100", ale "Mazda 3" sedí na "mazda3", "mazda-3" i "mazda 3"
+// Model hledáme jen v části o nabízeném vozidle. „Vyměním X za Y“ ponechá X.
+function offeredModelText(text) {
+    return text
+        .replace(/\b(?:vymenim|vymen[ayu]|vymenit|vymenil bych|vymenou)\b([^;!?\n]*?)\bza\b[^;!?\n]*/g, "$1")
+        .replace(/\b(?:pasuje (?:na|do)|sedi na|kompatibilni s|vhodn[eya] pro|urcen[eya] pro|(?:dily|kola|pneu|vyfuk|prevodovka|tazne zarizeni) (?:na|pro|z))\b[^;!?\n]*/g, "")
+        .trim();
+}
+
 function modelMatches(normalizedText, model) {
+    return findOfferedModel(offeredModelText(normalizedText), model) !== null;
+}
+
+// Model se hledá jako celé slovo: "A1" nesedí na "A100", ale "Mazda 3" sedí na "mazda3", "mazda-3" i "mazda 3"
+function findOfferedModel(normalizedText, model) {
+    // Číselný model nesmí pocházet z výkonu, nájezdu ani z údaje za typem motoru.
+    if (/^\d+$/.test(model)) {
+        normalizedText = normalizedText
+            .replace(/\b\d+(?:[. ,]\d{3})?(?=\s*(?:kw|w|koni|hp|ps|km|tkm|tis|kc|ccm)\b)/g, " ")
+            .replace(/(?<![a-z])(?:tdi|tsi|hdi|dci|mpi)\s+(?:4[x×]4[ ,]+)?\d{2,3}\b/g, " ");
+    }
+    // Generace T6 apod. je společná více řadám. Přednost má uvedený název.
+    if (["Transporter", "Multivan", "Caravelle"].includes(model) &&
+        /\b(?:transporter\w*|multivana?|caravel+[ae]|california|doka)\b/.test(normalizedText)) {
+        normalizedText = normalizedText.replace(/\bt[3-7](?:\.\d)?\b/g, " ");
+    }
     // Alternativní označení (E320 = Třída E, 320d = Řada 3 ...) z data.js
-    const aliases = Object.prototype.hasOwnProperty.call(MODEL_ALIASES, model) ? MODEL_ALIASES[model] : null;
+    const aliases = Object.hasOwn(MODEL_ALIASES, model) ? MODEL_ALIASES[model]
+        : Object.hasOwn(MODEL_CONTEXT_PATTERNS, model) ? MODEL_CONTEXT_PATTERNS[model] : null;
     if (aliases) {
-        return aliases.some((src) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${src})(?!\\p{N})`, "u").test(normalizedText));
+        for (const src of aliases) {
+            const hit = new RegExp(`(?<![\\p{L}\\p{N}])(?:${src})(?!\\p{N})`, "u").exec(normalizedText);
+            if (hit) return hit[0];
+        }
+        return null;
     }
     const tokens = normalizeText(model).split(/[\s.-]+/).filter(Boolean).map(escapeRegex);
-    if (tokens.length === 0) return true;
+    if (tokens.length === 0) return "";
     const pattern = tokens.join("[\\s.-]?");
     // Čistě číselný model (např. 107, 2107) nesmí sedět na část většího čísla ("107 000 km")
     const end = /^\d+$/.test(model) ? `${MODEL_CODE_END}(?![\\p{L}\\p{N}])` : "(?![\\p{L}\\p{N}])";
     const re = new RegExp(`(?<![\\p{L}\\p{N}])${pattern}${end}`, "u");
-    return re.test(normalizedText);
+    return re.exec(normalizedText)?.[0] ?? null;
 }
 
 function isPlausibleYear(y) {
@@ -116,16 +230,18 @@ function formatPriceLabel(price) {
 
 function hasActiveClientFilters(filters) {
     return Boolean(
+        filters.model ||
+        filters.hideParts ||
         filters.fuel ||
         filters.ccmMin ||
         filters.ccmMax ||
-        filters.powerMin ||
-        filters.powerMax ||
+        filters.powerMin != null ||
+        filters.powerMax != null ||
         filters.yearMin ||
         filters.yearMax ||
         filters.kmMax != null ||
-        filters.keywordsIn.trim() ||
-        filters.keywordsOut.trim()
+        filters.keywordsIn?.trim() ||
+        filters.keywordsOut?.trim()
     );
 }
 
@@ -142,18 +258,11 @@ function initSmartSearch() {
 
     // Automatické dotahování se spustí jen po kliknutí na "Filtrovat inzeráty", ne při každém načtení stránky
     const shouldAutoFetch = sessionStorage.getItem(AUTOFETCH_KEY) === "1";
+    pausedUntil = Number(sessionStorage.getItem(PAUSE_KEY)) || 0;
     sessionStorage.removeItem(AUTOFETCH_KEY);
 
-    const pathMatch = window.location.pathname.match(/\/(\d+)\/?$/);
-    const urlParams = new URLSearchParams(window.location.search);
-    if (pathMatch) {
-        currentOffset = parseInt(pathMatch[1], 10);
-    } else if (urlParams.get("crp")) {
-        currentOffset = parseInt(urlParams.get("crp"), 10);
-    }
-
     document.querySelectorAll(".inzeraty.inzeratyflex h2.nadpis a").forEach((a) => {
-        seenAdUrls.add(a.getAttribute("href"));
+        seenAdUrls.add(adKey(a));
     });
 
     const panel = document.createElement("div");
@@ -177,8 +286,13 @@ function initSmartSearch() {
           <option value="">Jakékoliv</option>
           <option value="diesel">Nafta</option>
           <option value="petrol">Benzín</option>
-          <option value="lpg">LPG / CNG</option>
-          <option value="hybrid">Hybrid</option>
+          <option value="gas">LPG / CNG</option>
+          <option value="lpg">LPG</option>
+          <option value="cng">CNG</option>
+          <option value="hybrid">Hybrid (všechny)</option>
+          <option value="hev">HEV</option>
+          <option value="phev">PHEV</option>
+          <option value="mhev">MHEV</option>
           <option value="ev">Elektro</option>
         </select>
       </div>
@@ -188,7 +302,7 @@ function initSmartSearch() {
     <div class="bss-header">
       <div class="bss-title">
         <span>${IS_MOTO ? "🏍️" : "🚗"} Bazoš Smart Search</span>
-        <span class="bss-badge">v${APP_VERSION}</span>
+        ${APP_VERSION ? `<span class="bss-badge">v${APP_VERSION}</span>` : ""}
       </div>
       <span id="bss-status" style="font-size: 12px; font-weight: 600; color: #ff6600;">Připraveno k filtrování</span>
     </div>
@@ -213,8 +327,8 @@ function initSmartSearch() {
       <div class="bss-field">
         <label>Výkon (kW)</label>
         <div class="bss-range">
-          <input type="number" id="bss-power-min" placeholder="Od" min="0">
-          <input type="number" id="bss-power-max" placeholder="${IS_MOTO ? "Do (např. 35 pro A2)" : "Do"}" min="0">
+          <input type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" id="bss-power-min" placeholder="Od">
+          <input type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" id="bss-power-max" placeholder="Do">
         </div>
       </div>
 
@@ -280,6 +394,19 @@ function initSmartSearch() {
         <label for="bss-keywords-out">Nesmí obsahovat (čárkou)</label>
         <input type="text" id="bss-keywords-out" placeholder="např. bourané, bez TP, AAA">
       </div>
+    </div>
+
+    <div class="bss-keyword-options">
+      <label for="bss-keyword-mode">Požadované výrazy</label>
+      <select id="bss-keyword-mode">
+        <option value="all">Všechny</option>
+        <option value="any">Alespoň jeden</option>
+      </select>
+      <label class="bss-checkbox" title="Tažné zařízení, automatická převodovka, 4x4 a klimatizace">
+        <input type="checkbox" id="bss-keyword-synonyms">
+        Hledat i synonyma
+      </label>
+      <span>Pro přesnou frázi použijte uvozovky.</span>
     </div>
 
     <div class="bss-footer">
@@ -644,8 +771,8 @@ function getFormFilters() {
         fuel: fuelEl ? fuelEl.value : "",
         ccmMin: ccmMinEl ? parseInt(ccmMinEl.value, 10) || null : null,
         ccmMax: ccmMaxEl ? parseInt(ccmMaxEl.value, 10) || null : null,
-        powerMin: parseInt(document.getElementById("bss-power-min").value, 10) || null,
-        powerMax: parseInt(document.getElementById("bss-power-max").value, 10) || null,
+        powerMin: parsePowerLimit(document.getElementById("bss-power-min").value),
+        powerMax: parsePowerLimit(document.getElementById("bss-power-max").value),
         yearMin: yearMin,
         yearMax: yearMax,
         kmMax: parseKmLimit(document.getElementById("bss-km-max").value),
@@ -653,6 +780,8 @@ function getFormFilters() {
         priceMax: priceToTyped || sliderPriceMax < MAX_PRICE ? String(priceMaxNum) : "",
         keywordsIn: document.getElementById("bss-keywords-in").value,
         keywordsOut: document.getElementById("bss-keywords-out").value,
+        keywordMode: document.getElementById("bss-keyword-mode").value === "any" ? "any" : "all",
+        keywordSynonyms: document.getElementById("bss-keyword-synonyms").checked,
         hideParts: document.getElementById("bss-hide-parts").checked,
         includeUnknown: document.getElementById("bss-include-unknown").checked
     };
@@ -668,15 +797,15 @@ function restoreSavedFilters() {
         populateModels(filters.brand, filters.model);
 
         if (!IS_MOTO && document.getElementById("bss-fuel")) {
-            document.getElementById("bss-fuel").value = filters.fuel || "";
+            document.getElementById("bss-fuel").value = savedFuel(filters);
         }
         if (IS_MOTO && document.getElementById("bss-ccm-min")) {
             document.getElementById("bss-ccm-min").value = filters.ccmMin || "";
             document.getElementById("bss-ccm-max").value = filters.ccmMax || "";
         }
 
-        document.getElementById("bss-power-min").value = filters.powerMin || "";
-        document.getElementById("bss-power-max").value = filters.powerMax || "";
+        document.getElementById("bss-power-min").value = filters.powerMin ?? "";
+        document.getElementById("bss-power-max").value = filters.powerMax ?? "";
 
         const yMin = filters.yearMin ? clampYear(filters.yearMin) : SLIDER_MIN_YEAR;
         const yMax = filters.yearMax ? clampYear(filters.yearMax) : MAX_YEAR;
@@ -696,6 +825,8 @@ function restoreSavedFilters() {
 
         document.getElementById("bss-keywords-in").value = filters.keywordsIn || "";
         document.getElementById("bss-keywords-out").value = filters.keywordsOut || "";
+        document.getElementById("bss-keyword-mode").value = filters.keywordMode === "any" ? "any" : "all";
+        document.getElementById("bss-keyword-synonyms").checked = Boolean(filters.keywordSynonyms);
         document.getElementById("bss-hide-parts").checked = filters.hideParts !== false;
         document.getElementById("bss-include-unknown").checked = Boolean(filters.includeUnknown);
 
@@ -705,35 +836,36 @@ function restoreSavedFilters() {
     }
 }
 
+function savedFuel(filters) {
+    // Před rozdělením filtrů znamenalo „lpg“ společnou volbu LPG / CNG.
+    return filters.fuel === "lpg" && !filters.separateFuels ? "gas" : filters.fuel || "";
+}
+
 function setupButtons() {
     const baseDomain = IS_MOTO ? "https://motorky.bazos.cz" : "https://auto.bazos.cz";
 
     document.getElementById("bss-submit").addEventListener("click", () => {
+        if (!document.getElementById("bss-power-min").reportValidity() ||
+            !document.getElementById("bss-power-max").reportValidity()) return;
         const filters = getFormFilters();
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(filters));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...filters, separateFuels: true }));
 
-        let targetPath = "/";
-        let searchQuery = "";
-
-        if (IS_MOTO) {
-            // U motorek skládáme dotaz z názvu značky a modelu
-            const brandName = filters.brand && ACTIVE_DATA[filters.brand] ? ACTIVE_DATA[filters.brand].brandQuery : "";
-            searchQuery = [brandName, filters.model].filter(Boolean).join(" ");
-        } else {
-            const brandData = filters.brand ? ACTIVE_DATA[filters.brand] : null;
-            const ownPage = Boolean(brandData && BAZOS_MENU_PATHS.has(brandData.path));
-            targetPath = ownPage ? brandData.path : "/";
-            // Vyhledávání na Bazoši je jen slovní: model s alternativními označeními (E320, 320d...) hledáme
-            // jen podle značky a výsledky se filtrují v prohlížeči (modelMatches), jinak by se ztratily.
-            const modelForServer = filters.model && !Object.prototype.hasOwnProperty.call(MODEL_ALIASES, filters.model) ? filters.model : "";
-            searchQuery = [!ownPage && brandData ? brandData.name : "", modelForServer].filter(Boolean).join(" ");
-        }
+        const brand = ACTIVE_DATA[filters.brand];
+        const ownPage = !IS_MOTO && brand && BAZOS_MENU_PATHS.has(brand.path);
+        const targetPath = ownPage ? brand.path : "/";
+        // Bazoš u MT-07 najde i MT07 a MT 07. Odlišné názvy (např. E320 / Třída E)
+        // ale potřebují širší dotaz a následné rozlišení v prohlížeči.
+        const variants = Object.hasOwn(MODEL_ALIASES, filters.model);
+        const brandQuery = IS_MOTO ? brand?.brandQuery : brand?.name;
+        const searchQuery = [ownPage ? "" : brandQuery, variants ? "" : filters.model].filter(Boolean).join(" ");
 
         const params = new URLSearchParams();
-        if (searchQuery) {
-            params.set("hledat", searchQuery);
-            params.set("hlokalita", "");
-            params.set("humkreis", "25");
+        if (searchQuery) params.set("hledat", searchQuery);
+        const current = new URLSearchParams(window.location.search);
+        for (const key of ["hlokalita", "humkreis"]) {
+            const field = document.querySelector(`[name="${key}"]`);
+            const value = field?.value.trim() ?? current.get(key);
+            if (value && (key === "hlokalita" || params.has("hlokalita"))) params.set(key, value);
         }
         if (filters.priceMin) params.set("cenaod", filters.priceMin);
         if (filters.priceMax) params.set("cenado", filters.priceMax);
@@ -745,15 +877,31 @@ function setupButtons() {
             processCurrentPageAds(true);
         } else {
             // Po přesměrování na novou stránku zapneme jednorázově automatické dotahování
+            activeSearch?.controller.abort();
             sessionStorage.setItem(AUTOFETCH_KEY, "1");
             window.location.href = targetUrl;
         }
     });
 
     document.getElementById("bss-reset").addEventListener("click", () => {
+        activeSearch?.controller.abort();
         localStorage.removeItem(STORAGE_KEY);
         window.location.href = `${baseDomain}/`;
     });
+}
+
+function isStandalonePart(subject, description) {
+    // Rozhoduje předmět nabídky, samotná zmínka o výbavě v popisu nestačí.
+    const item = subject.replace(/^(?:prodam|nabizim|v zaruce)\b[\s–-]*/, "")
+        .replace(/^(?:(?:original(?:ni)?|kompletni|pravy|prava|pravou|levy|leva|levou|predni|zadni|moto) )+/, "");
+    if (/^(?:blatnik|naraznik|vyfuk|vidlice|karburatory?|stupack[ayu]|brzdov[ey] kotouc|spojkove pruziny|dratena kola|nadrze|nosic[e]?|brasny|kufry|samolepk[ay]|helma|bunda|dres|pas na nadrz|doplnky na|latka na calouneni|virtual cockpit|ruzne dily)\b/.test(item)) return true;
+    if (/^(?:plexi|membrana karburatoru|(?:horni a spodni |horni |spodni )?padaci ram)\b/.test(item) ||
+        /\bhlava \+ valec\b/.test(item)) return true;
+    if (/^(?:motor|prevodovka) [a-z]{3,4}$/.test(item) && /^prodam\b/.test(description)) return true;
+    if (/^prodam (?:kompletni motor|karburatory|zavazicka|kufry)\b/.test(description) ||
+        /^prodam motor\b/.test(subject)) return true;
+    if (/\b(?:nahradni dily|nd)$/.test(subject) && !/\b(?:pridam|plus|s|a|bez)\b|\+/.test(subject)) return true;
+    return /^original\b/.test(description) && /\b(?:blatnik|naraznik|kapota|svetla)\b/.test(subject);
 }
 
 function classifyAd(normalized, titleText, year, mileageKm, powerKw) {
@@ -769,6 +917,9 @@ function classifyAd(normalized, titleText, year, mileageKm, powerKw) {
 
     // Příslušenství přiložené k vozidlu není předmětem nabídky.
     const subject = title.split(/\b(?:pridam|pridavam|prilozim|vcetne|k tomu)\b/)[0].trim();
+    if (isStandalonePart(subject, description)) {
+        return { kind: "part", reason: "samostatný díl nebo příslušenství" };
+    }
     if (/^(?:nahradni dily|dily|nd|sada pneumatik)\b/.test(subject)) {
         return { kind: "part", reason: "nabídka dílů v nadpisu" };
     }
@@ -798,175 +949,398 @@ function isHiddenByType(stats, filters) {
 // Kontext vztahujeme vždy k jednomu číslu. Cena nebo servis u sousedního
 // údaje tak nevyřadí skutečný stav tachometru.
 function detectMileage(normalized) {
-    const text = normalized.replace(/\s+/g, " ").replace(/\bcca\./g, "cca");
+    const text = normalized.replace(/\s+/g, " ")
+        .replace(/\b\d{1,3}[. ]\d[o0]{2}(?=\s*km\b)/g, n => n.replace(/o/g, "0"))
+        .replace(/\b(?:pocet najetych kilometru|stav tachom?\b\.?)\s*:? */g, "stav tachometru: ")
+        .replace(/\bcca\.?\s*(?=\d)/g, "cca ")
+        .replace(/\bcca\./g, "cca")
+        .replace(/\bnajeto (\d{1,3} \d{3}) k\s*\.{3}$/, "najeto $1")
+        .replace(/(\d)\s*t\.\s*km\b/g, "$1tkm")
+        .replace(/\b(najeto|najezd) (\d{1,3})t\./g, "$1 $2 tis.")
+        .replace(/\bnajazdom\b/g, "najezdem")
+        .replace(/\bpocet km\s*:/g, "stav tachometru:")
+        .replace(/\bca\.\s*(?=\d)/g, "cca ")
+        .replace(/\b(\d{1,3})\. (?=tisic\b)/g, "$1 ")
+        .replace(/(\b(?:19|20)\d{2}\/\d{2,3}tis)(?=\/\d+ mist\b)/g, "$1 km")
+        .replace(/\b(\d{1,3})\.(?=tkm\b|tis\b)/g, "$1 ")
+        .replace(/\b(?:km\s*:|kilometre\b|stav tach\.|naj\.(?=\s*\d))\s*/g, "najeto ")
+        .replace(/\bnejeto\b/g, "najeto");
     // Číslo (včetně maskovaných míst), násobek tisíce a jednotka km.
     const pattern = /(?<![a-z0-9])(\d[\dx]{0,2}[ .,][\dx]{3}|\d[\dx]{0,6})(?![\dx])(?:\s*(tisic(?:u|e)?|tis\.?|t(?=\s*km)|k(?![a-z])))?(?:\s*(km|kilometr[a-z]*))?(?![a-z0-9])/g;
     const odometer = /\b(?:stav (?:tachometru|km|kilometru)|tachometr|na (?:budiku|tachometru|tachu))\b/;
     const label = /\b(?:najet[oaey]|najezd(?:em)?|ujeto)\b/;
-    const unrelated = /\b(?:rozvod\w*|servis(?!ni knizka)\w*|olej\w*|interval\w*|dojezd\w*|zaruk\w*|garance|spotreba|vymen\w*|kazd\w*|pred|rychlost\w*|cena|cenovka|za rok|rocne)\b/;
+    const unrelated = /\b(?:rozvod\w*|servis(?!ni knizka|ovan)\w*|olej\w*|interval\w*|dojezd\w*|zaruk\w*|zaruc[ei]|garance|spotreba|vymen\w*|kazd\w*|pred|rychlost[i]?|cena|cenovka|za (?:posledni )?(?:rok|\d+ (?:roky|let|mesicu))|rocne)\b/;
     let best = null;
     let previousEnd = 0;
     for (const match of text.matchAll(pattern)) {
         const [raw, number, scale, unit] = match;
         const end = match.index + raw.length;
         const before = text.slice(Math.max(previousEnd, match.index - 65), match.index)
-            .split(/[,;!?]|\.(?= )/).pop().trim();
+            .split(/\b(?:vyrobeno|rok vyroby|auto ma|vozidlo ma|rok \d{4}|pravidelny servis|po (?:prvnim )?servise a ma)\b|(?:^| )[-–] (?=najeto)|\bv (?:tovarni )?zaruce\b(?=[^;]*\bnajeto\b)/).pop()
+            .split(/[,;!?|]|\.(?= )|\b(?:kc|czk|eur)\b|(?=\bdolozeny najezd\b)/).pop().trim();
         const after = text.slice(end, end + 35).trimStart();
-        if (/^(?:\/\s*h|h\b|[,.]\s*-|kc\b|czk\b|eur\b|€|kw\b|ccm\b|cm3\b|koni\b)/.test(after)) continue;
-        if (/\b(?:l|litru?)\s*\/$/.test(before)) continue;
+        if (/^(?:\/\s*h|h\b|kc\b|czk\b|eur\b|€|kw\b|ccm\b|cm3\b|koni\b)/.test(after)) continue;
+        if (!unit && /^[,.](?:\s*-|\d)/.test(after)) continue;
+        if (/(?:l|litru?)\s*\/$/.test(before)) continue;
+        if (/^(?:mt\s*h|mh|moto\s*h(?:od\w*)?|hodin\w*|zpatky|zpet)\b/.test(after)) continue;
+        if (/\b(?:posledni proveden\w*|posledni \d+\/\d+ pri|pri najezdu|na tlumici|dojazd\w*)\b/.test(before) ||
+            /(?:^|[.:] )pneu najeto\b/.test(before) ||
+            /^(?:probehla vymena|byl menen|byly meneny)\b/.test(after)) continue;
+        if (/^(?:od|po) (?:posledni\w* |velke\w* )?(?:servis\w*|vymen\w*|oprav\w*)\b/.test(after)) continue;
+        if (unit && /^\s*:/.test(after)) continue;
+        if (/\b(?:desmo|servis) (?:delan\w*|proveden\w*)/.test(before)) continue;
+        if (/\b(?:prodam|nabizim)\b[^.!?]{0,40}\b(?:vzduchovy filtr|sadu pneumatik|sadu kol)\b/.test(text)) continue;
 
         // V „Octavia 3 najeto 850 km“ patří popisek až k následujícímu číslu.
-        const onDial = odometer.test(before) || (unit && /^na (?:budiku|tachometru|tachu)\b/.test(after));
+        const onDial = odometer.test(before) || (unit && /^(?:na (?:budiku|tachometru|tachu)|stav tachometru(?!\s*:?\s*\d))\b/.test(after));
         const explicit = label.test(before) || (unit && /^najeto\b/.test(after));
+        const miles = !unit && /^(?:mil|mile|miles|mili|mi)\b/.test(after);
         if (!unit && !onDial && !explicit) continue;
+        // Po useknutém „nájezd“ může následovat název motorky s objemem.
+        if (!unit && !scale && !onDial && !/(?:najet[oaey]|najezd(?:em)?|ujeto)[\s:≈~=-]*(?:(?:cca|asi|zhruba|priblizne|poctivych|pouze|jen) *)?$/.test(before)) continue;
         previousEnd = end;
-        if (!onDial && unrelated.test(before)) continue;
+        if (/\bfiltr\w* (?:ma|najel)\b/.test(before)) continue;
+        const context = before.replace(/\b(?:\d+ rychlosti|vymenim)\b/g, "");
+        if (!onDial && unrelated.test(context)) continue;
         if (!onDial && /\bmotor(?:u|em)?\b(?!\s+\d[.,]\d)/.test(before)) continue;
-        if (!onDial && /^(?:po|od) (?:vymen\w*|servisu|opravy)\b/.test(after)) continue;
 
         const digits = number.replace(/[ .,]/g, "");
+        // Krátký konec výpisu („najeto 10…“) může být začátek tisíců.
+        if (!unit && !scale && !onDial && /^\d{1,2}$/.test(digits) && /^[.…]*$/.test(after)) continue;
         if (scale && digits.length > 3) continue;
         if (!unit && !scale && isPlausibleYear(Number(digits))) continue;
-        const multiplier = scale ? 1000 : 1;
-        const min = Number(digits.replace(/x/g, "0")) * multiplier;
-        const max = Number(digits.replace(/x/g, "9")) * multiplier;
+        const multiplier = (scale ? 1000 : 1) * (miles ? 1.609344 : 1);
+        const min = Math.round(Number(digits.replace(/x/g, "0")) * multiplier);
+        const max = Math.round(Number(digits.replace(/x/g, "9")) * multiplier);
         const approximate = min !== max || /\b(?:cca|asi|zhruba|priblizne)\b|[~≈]/.test(before);
         const priority = onDial ? 3 : explicit ? 2 : 1;
-        if (!best || priority > best.priority || (priority === best.priority && best.approximate && !approximate)) {
-            best = { min, max, approximate, priority };
+        // U stejného údaje vyhrává přesný zápis i nad výslovně označenou zkratkou.
+        const rounded = !!scale || approximate;
+        const sameThousands = best && Math.floor(best.min / 1000) === Math.floor(min / 1000);
+        const preferPrecision = sameThousands && best.rounded !== rounded && priority < 3 && best.priority < 3;
+        if (!best || (preferPrecision ? !rounded :
+            priority > best.priority || (priority === best.priority && best.approximate && !approximate))) {
+            best = { min, max, approximate, priority, rounded, excerpt: raw.trim() + (miles ? " mil" : "") };
         }
     }
     return best;
 }
 
+// Pořadí zdrojů určuje, který rok se použije pro filtr i štítek.
+const YEAR_LABELS = {
+    production: "Rok výroby",
+    registration: "První registrace",
+    model: "Modelový rok",
+    stated: "Uvedený rok",
+    title: "Rok z nadpisu",
+    date: "Datum bez upřesnění"
+};
+
+function selectYear(years) {
+    const yearSource = Object.keys(YEAR_LABELS).find(key => years[key] != null) ?? null;
+    return { years, yearSource, year: yearSource ? years[yearSource] : null };
+}
+
+function detectYears(normalized, title) {
+    const years = {};
+    const excerpts = {};
+    const description = normalized.startsWith(title) ? normalized.slice(title.length) : normalized;
+    // Nadpis a popis zpracujeme zvlášť, aby se kontext nepřenášel přes jejich hranici.
+    for (const [part, isTitle] of [[title, true], [description, false]]) {
+        const text = part.replace(/\s+/g, " ").replace(/\b(rv|my)(?=\d{4}\b)/g, "$1 ");
+        const dates = /(?<![a-z0-9])(?:(?:(\d{1,2})\s*[./-]\s*)?(0?[1-9]|1[0-2])\s*[./-]\s*)?((?:19|20)\d{2})(?![a-z0-9])/g;
+        let previousEnd = 0;
+        for (const match of text.matchAll(dates)) {
+            const [, day, month, rawYear] = match;
+            const year = Number(rawYear);
+            const before = text.slice(previousEnd, match.index).split(/[,;!?]/).pop()
+                .trim().replace(/[\s:=(–-]+$/, "");
+            previousEnd = match.index + match[0].length;
+            if (!isPlausibleYear(year)) continue;
+            const after = text.slice(previousEnd).trimStart();
+            if (/^(?:km\b|kc\b|eur\b|€|ccm\b|cm[³3]|cc\b|kw\b|[,.]-)/.test(after)) continue;
+
+            let source;
+            if (/\b(?:r\.?\s*v\.?|rok vyroby|vyroben[oaey]?|vyroba)(?: v roce)?$/.test(before)) {
+                source = "production";
+            } else if (/\b(?:registrace|registrovan[oaey]?|(?:do|v) provozu)(?: od| v roce)?$/.test(before)) {
+                source = "registration";
+            } else if (/\b(?:modelovy rok|modelovy rocnik|my)$/.test(before)) {
+                source = "model";
+            } else {
+                if (day || (before === "/" && /\bstk\b[^,;!?]*$/.test(text.slice(0, match.index)))) continue;
+                if (/\b(?:stk|technick\w*|emise|servis\w*|vymen\w*|rozvod\w*|olej\w*|oprava|vlozen\w*|pridan\w*|aktualizovan\w*|najeto|najezd|cena|registrace)\b/.test(before)) continue;
+                if (year === 2008 && /\bpeugeot(?: e)?$/.test(before)) continue;
+                if (year === 2000 && /\bhonda s$/.test(before)) continue;
+                if (/\b(?:rok|rocnik)$/.test(before)) source = "stated";
+                else if (month) source = "date";
+                else if (isTitle) source = "title";
+                else continue;
+            }
+            years[source] ??= year;
+            excerpts[source] ??= (before.slice(-32) + " " + match[0]).trim();
+        }
+    }
+    const result = selectYear(years);
+    return { ...result, yearExcerpt: excerpts[result.yearSource] };
+}
+
+const FUEL_GROUPS = { gas: ["lpg", "cng"], hybrid: ["hev", "phev", "mhev"] };
+
+function matchesFuel(stats, fuel, includeUnknown) {
+    const matches = key => key === fuel || FUEL_GROUPS[fuel]?.includes(key);
+    if (stats.detectedFuels.some(matches)) return true;
+    if (stats.excludedFuels.some(key => key === fuel || FUEL_GROUPS[key]?.includes(fuel))) return false;
+    return !stats.detectedFuels.length && Boolean(includeUnknown);
+}
+
+// Přednost má přesnější zdroj. Druhý může doplnit např. LPG k benzínu,
+// nikoli přidat naftu k benzínu nebo spalovací motor k čistému elektromobilu.
+function combineFuels(primary, secondary) {
+    const excludedFuels = [...new Set([...primary.excludedFuels, ...secondary.excludedFuels])];
+    const fuels = new Set();
+    for (const key of [...primary.detectedFuels, ...secondary.detectedFuels]) {
+        if (excludedFuels.some(no => no === key || FUEL_GROUPS[no]?.includes(key))) continue;
+        if (fuels.has("ev") || (key === "ev" && fuels.size)) continue;
+        if (key === "diesel" && (fuels.has("petrol") || fuels.has("gas") || fuels.has("lpg") || fuels.has("cng"))) continue;
+        if (fuels.has("diesel") && ["petrol", "gas", "lpg", "cng"].includes(key)) continue;
+        if (Object.values(FUEL_GROUPS).some(group => group.includes(key) && group.some(k => fuels.has(k)))) continue;
+        fuels.add(key);
+    }
+    for (const [generic, specific] of Object.entries(FUEL_GROUPS)) {
+        if (specific.some(key => fuels.has(key))) fuels.delete(generic);
+    }
+    return { detectedFuels: [...fuels], excludedFuels };
+}
+
+// Vzory připravíme jednou pro všechny inzeráty. Delší shoda má přednost
+// před svou částí (např. „plug-in hybrid“ před „hybrid“).
+const FUEL_SCANNERS = [...Object.entries(FUEL_PATTERNS), ["ev", { regex: ELECTRIC_ONLY_REGEX }]]
+    .map(([key, { regex }]) => [key, new RegExp(regex.source, regex.flags + "g")]);
+
+function readFuelText(text, explicit, ordinary, excerpts) {
+    const negated = /\b(?:neni|nejde o|nejedna se o|ne|nikoliv?|bez|zadny|zadna|nechci)(?: to)?(?: zadny)?(?: \d[.,]\d)?\s*$/;
+    for (const sentence of text.split(/[;!?\n]|\.(?=\s|$)/)) {
+        // „Vyměním Octavii za …“ zachová nabízené auto i jeho motor.
+        const offer = sentence.replace(/\b(?:vymenim|vymen[ayu]|vymenit|vymenil bych|vymenou)\b(.*?)\bza\b.*$/, "$1");
+        for (const clause of offer.split(/,(?!\d)/)) {
+            const target = /\bpalivo\b/.test(clause) ? explicit : ordinary;
+            const hits = [];
+            for (const [key, regex] of FUEL_SCANNERS) {
+                for (const match of clause.matchAll(regex)) {
+                    hits.push({ key, start: match.index, end: match.index + match[0].length });
+                }
+            }
+            hits.sort((a, b) => a.start - b.start || b.end - a.end);
+            let previousEnd = 0;
+            let negative = false;
+            for (const { key, start, end } of hits) {
+                if (start < previousEnd) continue;
+                const before = clause.slice(previousEnd, start);
+                negative = negated.test(before) || (negative && /^\s*(?:ani|a|\/)\s*$/.test(before))
+                    || /^\s+nechci\b/.test(clause.slice(end));
+                const list = negative ? target.excludedFuels : target.detectedFuels;
+                list.push(key);
+                if (!negative) excerpts[key] ??= clause.slice(start, end);
+                previousEnd = end;
+            }
+        }
+    }
+}
+
+function detectFuels(normalized, title) {
+    const empty = () => ({ detectedFuels: [], excludedFuels: [] });
+    if (IS_MOTO) return empty();
+    const explicit = empty();
+    const heading = empty();
+    const body = empty();
+    const excerpts = {};
+    readFuelText(title, explicit, heading, excerpts);
+    readFuelText(normalized.startsWith(title) ? normalized.slice(title.length) : normalized, explicit, body, excerpts);
+    for (const source of [heading, body, explicit]) {
+        // Bez dalšího důkazu nerozhodujeme mezi dvěma různými motorizacemi.
+        if (source.detectedFuels.includes("diesel") && source.detectedFuels.includes("petrol")) {
+            source.detectedFuels = source.detectedFuels.filter(key => key !== "diesel" && key !== "petrol");
+        }
+    }
+    return { ...combineFuels(explicit, combineFuels(heading, body)), fuelExcerpts: excerpts };
+}
+
+// PS a české „koně“ jsou metrické, HP značí mechanickou koňskou sílu.
+const KW_PER_UNIT = { kw: 1, ps: 0.73549875, koni: 0.73549875, hp: 0.7456998715822702 };
+
+function parsePowerLimit(value) {
+    if (!/^\d+(?:[.,]\d+)?$/.test(value)) return null;
+    const number = Number(value.replace(",", "."));
+    return Number.isFinite(number) ? number : null;
+}
+
+// V rámci stejného zdroje má přímý údaj v kW přednost před přepočtem.
+function preferredPower(first, second) {
+    if (!first || (second?.unit === "kw" && first.unit !== "kw")) return second;
+    return first;
+}
+
+function selectPower(power) {
+    const selected = power.seller ?? power.stated ?? power.tp;
+    return { power, powerKw: selected?.kw ?? null };
+}
+
+function detectPower(text) {
+    const pattern = /(?<!\d)(?<!\d[.,])(\d{1,4}(?:[.,]\d+)?)\s*(kw|ps|hp|koni)(?![a-z0-9])/g;
+    const tp = /(?:\b(?:v|dle|podle|ve)\s+)?\b(?:tp|technickem prukazu|technicaku|papirech)\s*[:=-]?\s*$/;
+    const seller = /\b(?:otevren[ayo]?|odskrcen[ayo]?|omezen[ayo]?|skrcen[ayo]?|realne|skutecny vykon|aktualne|po uprave|ve skutecnosti)(?:\s+na)?\s*[:=-]?\s*$/;
+    const power = {};
+    let previousEnd = 0;
+    let previousRole = null;
+    for (const match of text.matchAll(pattern)) {
+        const value = Number(match[1].replace(",", "."));
+        const unit = match[2];
+        const before = text.slice(previousEnd, match.index);
+        previousEnd = match.index + match[0].length;
+        const after = text.slice(previousEnd);
+        if (unit === "kw") {
+            if (value < (IS_MOTO ? 4 : 25) || value > 800) continue;
+        } else if (value < (IS_MOTO ? 5 : 35) || value > 1000) continue;
+
+        let role = "stated";
+        if (seller.test(before)) role = "seller";
+        else if (tp.test(before) || /^\s*\(?v\s+tp\b(?!\s*[:=-]?\s*\d)/.test(after)) role = "tp";
+        // „V TP 35 kW (48 PS)“ popisuje jediný výkon ve dvou jednotkách.
+        else if (previousRole && /^\s*[(=/]\s*$/.test(before) && power[previousRole].unit !== unit) {
+            role = previousRole;
+        }
+        const reading = { value, unit, kw: value * KW_PER_UNIT[unit], excerpt: match[0] };
+        power[role] = preferredPower(power[role], reading);
+        previousRole = role;
+    }
+    return selectPower(power);
+}
+
+function mergePower(list, detail) {
+    const power = {};
+    for (const role of ["tp", "seller", "stated"]) {
+        const reading = preferredPower(detail[role], list[role]);
+        if (reading) power[role] = reading;
+    }
+    return selectPower(power);
+}
+
 // Extrakce výkonu, paliva, roku výroby, nájezdu (km) a objemu (ccm) z textu inzerátu
-function analyzeAdText(text, titleText = "") {
+function analyzeAdText(text, titleText = "", source = "listing") {
     // Odstraníme datum vložení inzerátu, např. "[29.10. 2026]", aby nepletlo rok výroby
     const stripDate = (str) => str.replace(/\[\s*\d{1,2}\.\d{1,2}\.\s*\d{4}\s*\]/g, "");
     const cleanText = stripDate(text);
     const cleanTitle = stripDate(titleText);
     const normalized = normalizeText(cleanText);
 
-    let powerKw = null;
-    let year = null;
-    let ccm = null;
-    let ccmInferred = false;
-    let match;
+    const { power, powerKw } = detectPower(normalized);
 
-    // 1. Výkon v kW – podporuje desetinná čísla ("33,5kW", "33.4 kW") a slepený text
-    const kwRegex = /(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*kw(?![\p{L}\p{N}])/giu;
-    const minKw = IS_MOTO ? 4 : 25;
-    while ((match = kwRegex.exec(cleanText)) !== null) {
-        const val = Math.round(parseFloat(match[1].replace(",", ".")));
-        if (val >= minKw && val <= 800) {
-            powerKw = val;
-            break;
-        }
-    }
-
-    // 2. Výkon v koních / PS (pokud nejsou uvedena kW)
-    if (!powerKw) {
-        const hpRegex = /(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*(ps|kon[ií]|koni|hp)(?![\p{L}\p{N}])/giu;
-        const minHp = IS_MOTO ? 5 : 35;
-        while ((match = hpRegex.exec(cleanText)) !== null) {
-            const hp = parseFloat(match[1].replace(",", "."));
-            if (hp >= minHp && hp <= 1000) {
-                powerKw = Math.round(hp * 0.7355);
-                break;
-            }
-        }
-    }
-
-// 3. Rok výroby
-    // Vymažeme zmínky o STK / technické (např. "STK 09/2027", "STK do 2028", "technická do 5/2026"), aby nepletly rok výroby
-    const stripStk = (str) =>
-        str.replace(/\b(?:stk|technick[áa]|emise)\b[^.,;\n]{0,20}?\b(?:\d{1,2}\s*[\/.]\s*)?(?:19|20)\d{2}\b/giu, " ");
-    const yearText = stripStk(cleanText);
-    const yearTitle = stripStk(cleanTitle);
-
-    // a) Nejvyšší priorita: jasné slovní označení (r.v., rok výroby, vyrobeno, do provozu)
-    const explicitYearMatch = yearText.match(
-        /(?:\br\.?\s*v\.?|\brok(?:\s+v[ýy]roby)?|vyrobeno|do\s+provozu)\s*:?\s*(\d{4})(?!\d)/iu
-    );
-    if (explicitYearMatch && isPlausibleYear(parseInt(explicitYearMatch[1], 10))) {
-        year = parseInt(explicitYearMatch[1], 10);
-    }
-    // b) Formát MM/RRRR (už očištěný od STK)
-    if (year === null) {
-        const monthYearMatch = yearText.match(/\b(?:0?[1-9]|1[0-2])\s*\/\s*(\d{4})(?!\d)/u);
-        if (monthYearMatch && isPlausibleYear(parseInt(monthYearMatch[1], 10))) {
-            year = parseInt(monthYearMatch[1], 10);
-        }
-    }
-    // c) Holý rok v nadpisu (očištěný od STK), např. "Toyota Avensis 1.8 VVT-i, 2003"
-    if (year === null) {
-        for (const m of yearTitle.matchAll(/(?<!\d)(\d{4})(?!\d)/g)) {
-            if (isPlausibleYear(parseInt(m[1], 10))) {
-                year = parseInt(m[1], 10);
-                break;
-            }
-        }
-    }
+    // 3. Rok výroby
+    const yearInfo = detectYears(normalized, normalizeText(cleanTitle));
+    const year = yearInfo.year;
 
     // 4. Nájezd v km
     const mileage = detectMileage(normalized);
     const mileageKm = mileage?.min ?? null;
 
     // 5. Objem v ccm (jen motorky)
-    if (IS_MOTO) {
-        const ccmMatch = cleanText.match(/(?<!\d)(\d{2,4})\s*(?:ccm|cm3|cm³|cc)/iu);
-        if (ccmMatch) {
-            const val = parseInt(ccmMatch[1], 10);
-            if (val >= 49 && val <= 2500) ccm = val;
-        }
-        // Když objem v textu není, odhadneme ho podle názvu modelu (tabulka MOTO_CCM v data.js)
-        if (ccm === null) {
-            const inferred = inferCcmFromModel(normalized, year);
-            if (inferred !== null) {
-                ccm = inferred;
-                ccmInferred = true;
-            }
-        }
-    }
+    const volume = IS_MOTO ? detectCcm(normalized, yearInfo) : { ccm: null, ccmInferred: false };
 
     // 6. Palivo (jen auta)
-    const detectedFuels = [];
-    if (!IS_MOTO) {
-        if (ELECTRIC_ONLY_REGEX.test(cleanText)) {
-            detectedFuels.push("ev");
-        } else {
-            for (const [key, data] of Object.entries(FUEL_PATTERNS)) {
-                if (data.regex.test(cleanText)) {
-                    detectedFuels.push(key);
-                }
-            }
-        }
-    }
+    const fuels = detectFuels(normalized, normalizeText(cleanTitle));
 
     const classification = classifyAd(normalized, cleanTitle, year, mileageKm, powerKw);
-    return { powerKw, year, mileage, mileageKm, ccm, ccmInferred, detectedFuels, classification };
+    const { yearExcerpt, ...yearStats } = yearInfo;
+    const { fuelExcerpts, ...fuelStats } = fuels;
+    const { ccmExcerpt, ...volumeStats } = volume;
+    const evidence = { detectedFuels: {} };
+    const note = (match, confidence) => ({ source, excerpt: excerptOf(cleanText, normalized, match), confidence });
+    const reading = power.seller ?? power.stated ?? power.tp;
+    if (reading) evidence.powerKw = note(reading.excerpt, reading.unit === "kw" ? "high" : "medium");
+    if (year !== null) evidence.year = note(yearExcerpt, yearInfo.yearSource === "production" ? "high" : "medium");
+    if (mileage) evidence.mileageKm = note(mileage.excerpt, mileage.approximate ? "low" : mileage.priority > 1 ? "high" : "medium");
+    if (volume.ccm !== null) evidence.ccm = note(ccmExcerpt, volume.ccmInferred ? "low" : "high");
+    for (const fuel of fuels.detectedFuels) evidence.detectedFuels[fuel] = note(fuelExcerpts[fuel], "medium");
+    return { power, powerKw, ...yearStats, mileage, mileageKm, ...volumeStats, ...fuelStats, classification, evidence };
 }
 
-// Najde objem motoru podle názvu modelu v už normalizovaném textu inzerátu
-function inferCcmFromModel(normalizedText, year = null) {
-    if (modelMatches(normalizedText, "MT-03")) {
-        if (year !== null && year <= 2014) return 660;
-        if (year !== null && year >= 2016) return 321;
-        return null; // pokud rok nevíme, raději neodhadujeme
-    }
-    for (const [model, ccm] of Object.entries(MOTO_CCM)) {
-        if (modelMatches(normalizedText, model)) return ccm;
+function excerptOf(text, normalized, match, index = match ? normalized.indexOf(match) : -1) {
+    if (index < 0) return match || text.slice(0, 80);
+    return text.slice(Math.max(0, index - 24), index + match.length + 24).trim();
+}
+
+// Varianta (např. CRF1000L) může určit generaci i bez roku.
+function inferCcmFromModel(normalizedText, year = null, evidence = {}) {
+    const offered = offeredModelText(normalizedText);
+    // Samotný rozsah „2020/2021“ generaci neurčuje. Samostatný rok z detailu ano.
+    const withoutRanges = offered.replace(/\b(?:19|20)\d{2}\s*[-–/]\s*(?:19|20)\d{2}\b/g, "");
+    if (year != null && offered.includes(String(year)) && !withoutRanges.includes(String(year))) year = null;
+    for (const [model, spec] of Object.entries(MOTO_CCM)) {
+        const hit = findOfferedModel(offered, model);
+        if (hit === null) continue;
+        evidence.ccmExcerpt = hit;
+        if (typeof spec === "number") return spec;
+
+        const variants = spec.filter(row => row.variant?.test(offered));
+        if (variants.length > 1) return null;
+        if (year == null) return variants[0]?.ccm ?? null;
+        const candidates = (variants.length ? variants : spec).filter(row =>
+            (row.from == null || year >= row.from) && (row.to == null || year <= row.to) &&
+            (variants.length || !row.requires || row.requires.test(offered)));
+        return candidates.length === 1 ? candidates[0].ccm : null;
     }
     return null;
 }
 
+function detectCcm(text, yearInfo) {
+    const offered = offeredModelText(text);
+    // Údaj o objemu může být desetinný nebo s mezerou mezi tisíci a stovkami.
+    const pattern = /(?<!\d)(?<!\d[.,])(\d\s\d{3}|\d{2,4})(?:[.,](\d+))?\s*(?:ccm|cm[³3]|cc)(?![a-z0-9])/g;
+    for (const [raw, whole, fraction] of offered.matchAll(pattern)) {
+        const ccm = Number(whole.replace(/\s/g, "") + "." + (fraction ?? "0"));
+        if (ccm >= 49 && ccm <= 2500) return { ccm, ccmInferred: false, ccmExcerpt: raw };
+    }
+
+    // Datum registrace může být opožděné. Při změně generace rozhoduje modelový rok.
+    return estimateCcm(offered, yearInfo);
+}
+
+function estimateCcm(text, yearInfo) {
+    const { model, production, stated, title } = yearInfo.years;
+    const info = {};
+    const ccm = inferCcmFromModel(text, model ?? production ?? stated ?? title, info);
+    return { ccm, ccmInferred: ccm !== null, ccmText: text, ...info };
+}
+
+function mergeCcm(list, detail, yearInfo) {
+    if (!IS_MOTO) return { ccm: null, ccmInferred: false };
+    // Údaj s jednotkou má i ve výpisu přednost před katalogovým odhadem z detailu.
+    for (const stats of [detail, list]) {
+        if (stats.ccm !== null && !stats.ccmInferred) return { ccm: stats.ccm, ccmInferred: false };
+    }
+    // Rok a model mohou být v různých částech inzerátu.
+    return estimateCcm([detail.ccmText, list.ccmText].join("\n"), yearInfo);
+}
+
+function listingText(ad) {
+    const title = ad.querySelector(".nadpis")?.textContent ?? "";
+    const description = ad.querySelector(".popis")?.textContent ?? "";
+    return { title, rawText: `${title} ${description}` };
+}
+
 function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
-    const titleEl = ad.querySelector(".nadpis");
-    const descEl = ad.querySelector(".popis");
-    const rawText = `${titleEl ? titleEl.textContent : ""} ${descEl ? descEl.textContent : ""}`;
+    if (ad.dataset.bssDeleted === "1") return false;
+    if (ad._bssDetail && ad._bssExpires <= Date.now()) {
+        delete ad._bssDetail;
+        delete ad._bssStats;
+        delete ad._bssVin;
+        delete ad.dataset.bssDetail;
+    }
+    const { title, rawText } = ad._bssDetail ?? listingText(ad);
     const normalizedText = normalizeText(rawText);
 
-    const adStats = ad._bssStats ??= analyzeAdText(rawText, titleEl ? titleEl.textContent : "");
+    const adStats = ad._bssStats ??= analyzeAdText(rawText, title);
     const vin = ad._bssVin !== undefined ? ad._bssVin : findVinInText(rawText);
     renderBadges(ad, adStats, vin);
 
@@ -978,17 +1352,21 @@ function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
     }
 
     // 1. Model – jako celé slovo (viz modelMatches)
-    if (matches && filters.model && !modelMatches(normalizedText, filters.model)) {
-        matches = false;
-    }
+    const textEvidence = (match, confidence, index) => ({
+        source: ad._bssDetail ? "detail" : "listing",
+        excerpt: excerptOf(rawText, normalizedText, match, index), confidence
+    });
+    const modelHit = filters.model ? findOfferedModel(offeredModelText(normalizedText), filters.model) : null;
+    adStats.evidence.model = modelHit ? textEvidence(modelHit, "medium") : null;
+    if (filters.model && !modelHit) matches = false;
 
     // 2. Výkon (kW)
-    if (matches && (filters.powerMin || filters.powerMax)) {
+    if (matches && (filters.powerMin != null || filters.powerMax != null)) {
         if (adStats.powerKw === null) {
             if (!filters.includeUnknown) matches = false;
         } else {
-            if (filters.powerMin && adStats.powerKw < filters.powerMin) matches = false;
-            if (filters.powerMax && adStats.powerKw > filters.powerMax) matches = false;
+            if (filters.powerMin != null && adStats.powerKw < filters.powerMin) matches = false;
+            if (filters.powerMax != null && adStats.powerKw > filters.powerMax) matches = false;
         }
     }
 
@@ -1011,11 +1389,7 @@ function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
 
     // 5. Palivo (auta)
     if (matches && !IS_MOTO && filters.fuel) {
-        if (adStats.detectedFuels.length === 0) {
-            if (!filters.includeUnknown) matches = false;
-        } else if (!adStats.detectedFuels.includes(filters.fuel)) {
-            matches = false;
-        }
+        matches = matchesFuel(adStats, filters.fuel, filters.includeUnknown);
     }
 
     // 5b. Objem ccm (motorky)
@@ -1028,25 +1402,24 @@ function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
         }
     }
 
-    // 6. Klíčová slova MUSÍ obsahovat
-    if (matches && mustHaveWords.some((word) => !normalizedText.includes(word))) {
-        matches = false;
+    // 6. Režim všechna / alespoň jedno platí jen pro požadované výrazy.
+    const keywords = checkKeywords(normalizedText, filters, mustHaveWords, mustNotHaveWords);
+    adStats.evidence.keywords = Object.create(null);
+    for (const [term, hit] of keywords.hits) {
+        adStats.evidence.keywords[term] = textEvidence(hit[0], hit[0] === term ? "high" : "medium", hit.index);
     }
-
-    // 7. Klíčová slova NESMÍ obsahovat
-    if (matches && mustNotHaveWords.some((word) => normalizedText.includes(word))) {
-        matches = false;
-    }
+    if (!keywords.satisfied || keywords.blocked) matches = false;
 
     ad.style.display = matches ? "" : "none";
     return matches;
 }
 
 function processCurrentPageAds(allowAutoFetch = false) {
+    const search = startSearch(getFormFilters());
     const ads = document.querySelectorAll(".inzeraty.inzeratyflex");
     if (!ads.length) return;
 
-    const filters = getFormFilters();
+    const { filters } = search;
     const mustHaveWords = parseKeywords(filters.keywordsIn);
     const mustNotHaveWords = parseKeywords(filters.keywordsOut);
 
@@ -1059,16 +1432,15 @@ function processCurrentPageAds(allowAutoFetch = false) {
 
     updateStatusText();
 
-    enrichAdsFromDetails();
-
     if (
         allowAutoFetch &&
         hasActiveClientFilters(filters) &&
         visibleCount < AUTO_FETCH_THRESHOLD &&
-        !isFetchingMore &&
         !noMorePages
     ) {
         fetchUntilMatchesFound(AUTO_FETCH_THRESHOLD - visibleCount, 10);
+    } else {
+        enrichAdsFromDetails(search);
     }
 }
 
@@ -1080,22 +1452,42 @@ function updateStatusText() {
     });
 
     const statusEl = document.getElementById("bss-status");
+    if (statusEl && Date.now() < pausedUntil) {
+        statusEl.textContent = "Bazoš omezil požadavky. Zkuste hledání znovu po " + new Date(pausedUntil).toLocaleTimeString("cs-CZ");
+        return;
+    }
     if (statusEl) {
         statusEl.textContent = `Zobrazeno ${visibleCount} vyhovujících (z ${allAds.length} prohledaných inzerátů)`;
     }
 }
 
-function buildNextPageUrl(offset) {
-    const urlObj = new URL(window.location.href);
-    let basePath = urlObj.pathname.replace(/\/\d+\/?$/, "/");
-    if (!basePath.endsWith("/")) basePath += "/";
+function adKey(link) {
+    const href = link?.getAttribute("href");
+    if (!href) return null;
+    const url = new URL(href, window.location.href);
+    if (url.origin !== window.location.origin) return null;
+    return url.pathname.match(/^\/inzerat\/(\d+)(?:\/|$)/)?.[1] ?? null;
+}
 
-    urlObj.pathname = `${basePath}${offset}/`;
-    if (urlObj.searchParams.has("crp")) {
-        urlObj.searchParams.set("crp", offset.toString());
+// Na Bazoši se počet inzerátů na stránce může měnit. Další krok určuje odkaz.
+function readPagination(doc, base) {
+    const nav = doc.querySelector(".strankovani");
+    if (!nav) return { reason: "layout" };
+    const number = Number(nav.querySelector(".cisla")?.textContent);
+    const links = [...nav.querySelectorAll("a[href]")];
+    const next = links.find(a => a.rel === "next" || /^další(?:\s|$)/iu.test(a.textContent.trim()))
+        ?? links.find(a => number > 0 && Number(a.textContent) === number + 1);
+    if (!next) {
+        const last = number > 1 && links.length && links.every(a =>
+            (Number(a.textContent) > 0 && Number(a.textContent) < number) || /^předchozí/i.test(a.textContent.trim()));
+        return { reason: last ? "end" : "layout" };
     }
-
-    return urlObj.toString();
+    const href = next.getAttribute("href");
+    if (!href) return { reason: "layout" };
+    const url = new URL(href, base);
+    if (url.origin !== window.location.origin) return { reason: "layout" };
+    url.hash = "";
+    return { url: url.href, number: number > 0 ? number + 1 : Number(next.textContent) || "?" };
 }
 
 function setLoadingState(btn, statusEl, pageNumber, foundSoFar) {
@@ -1119,7 +1511,12 @@ function finishLoadingState(btn, { newlyMatchedCount, pagesScanned, stopReason }
         label =
             newlyMatchedCount > 0
                 ? `📥 Načteno +${newlyMatchedCount} – konec výsledků`
-                : "✅ Prohledány všechny dostupné stránky na Bazoši";
+                : "Konec výsledků podle stránkování Bazoše";
+    } else if (stopReason === "layout") {
+        label = "⚠️ Nerozpoznaná stránka nebo stránkování. Hledání není dokončeno.";
+    } else if (stopReason === "cycle") {
+        disabled = visitedPages.has(paginationState.url);
+        label = "⚠️ Stránky se opakují. Hledání není dokončeno.";
     } else if (stopReason === "error") {
         label =
             newlyMatchedCount > 0
@@ -1136,7 +1533,9 @@ function finishLoadingState(btn, { newlyMatchedCount, pagesScanned, stopReason }
 }
 
 async function fetchUntilMatchesFound(targetNewMatches = 5, maxPagesToScan = MAX_PAGES_PER_SCAN) {
-    if (isFetchingMore || noMorePages) return;
+    const search = activeSearch ?? startSearch(getFormFilters());
+    const { filters, controller: { signal } } = search;
+    if (signal.aborted || search.loadingPages || noMorePages || Date.now() < pausedUntil) return;
 
     const btn = document.getElementById("bss-load-more-btn");
     const statusEl = document.getElementById("bss-status");
@@ -1147,84 +1546,98 @@ async function fetchUntilMatchesFound(targetNewMatches = 5, maxPagesToScan = MAX
         return;
     }
 
-    isFetchingMore = true;
-
-    const filters = getFormFilters();
+    search.loadingPages = true;
     const mustHaveWords = parseKeywords(filters.keywordsIn);
     const mustNotHaveWords = parseKeywords(filters.keywordsOut);
 
     let newlyMatchedCount = 0;
     let pagesScanned = 0;
-    let stopReason = null; // "error" = dočasný problém, "end" = došly stránky
+    let stopReason = null;
+    if (!paginationState) {
+        visitedPages.add(window.location.href);
+        paginationState = readPagination(document, window.location.href);
+    }
 
     while (newlyMatchedCount < targetNewMatches && pagesScanned < maxPagesToScan) {
-        pagesScanned++;
-        currentOffset += 20;
-        const pageNumber = Math.floor(currentOffset / 20) + 1;
-
-        setLoadingState(btn, statusEl, pageNumber, newlyMatchedCount);
-        await sleep(REQUEST_DELAY_MS);
-
+        const { url, number, reason } = paginationState;
+        if (reason || visitedPages.has(url)) {
+            stopReason = reason || "cycle";
+            break;
+        }
+        setLoadingState(btn, statusEl, number, newlyMatchedCount);
+        await sleep(REQUEST_DELAY_MS, signal);
+        if (signal.aborted) return;
+        if (Date.now() < pausedUntil) { stopReason = "error"; break; }
         try {
-            const response = await fetch(buildNextPageUrl(currentOffset));
-
-            // 404 = za poslední stránkou; jiné chyby (429, 5xx...) nejsou konec výsledků
-            if (response.status === 404) {
-                noMorePages = true;
-                stopReason = "end";
-                break;
-            }
+            const response = await fetch(url, { signal });
+            if (signal.aborted) return;
+            if (response.status === 429) pauseRequests(response);
             if (!response.ok) {
-                console.warn(`Bazoš vrátil HTTP ${response.status}, přerušuji načítání.`);
                 stopReason = "error";
                 break;
             }
-
-            const htmlText = await response.text();
-            const parser = new DOMParser();
-            const doc = parser.parseFromString(htmlText, "text/html");
-            const fetchedAds = doc.querySelectorAll(".inzeraty.inzeratyflex");
-
-            if (fetchedAds.length === 0) {
-                noMorePages = true;
-                stopReason = "end";
+            const base = response.url || url;
+            if (new URL(base).origin !== window.location.origin) {
+                stopReason = "layout";
+                break;
+            }
+            if (visitedPages.has(base)) {
+                stopReason = "cycle";
+                break;
+            }
+            const html = await response.text();
+            if (signal.aborted) return;
+            const doc = new DOMParser().parseFromString(html, "text/html");
+            const rows = [...doc.querySelectorAll(".inzeraty.inzeratyflex")].map(ad => ({
+                ad, key: adKey(ad.querySelector("h2.nadpis a"))
+            }));
+            if (!rows.length || rows.some(row => !row.key)) {
+                stopReason = "layout";
+                break;
+            }
+            const following = readPagination(doc, base);
+            if (following.reason === "layout") {
+                stopReason = "layout";
+                break;
+            }
+            let added = 0;
+            for (const { ad, key } of rows) {
+                if (seenAdUrls.has(key)) continue;
+                sanitizeAdNode(ad);
+                const matches = evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords);
+                anchor.parentNode.insertBefore(ad, anchor);
+                seenAdUrls.add(key);
+                added++;
+                if (matches) newlyMatchedCount++;
+            }
+            if (!added) {
+                stopReason = "cycle";
                 break;
             }
 
-            let newUniqueAdsOnPage = 0;
-
-            fetchedAds.forEach((ad) => {
-                const linkEl = ad.querySelector("h2.nadpis a");
-                const href = linkEl ? linkEl.getAttribute("href") : null;
-
-                if (href && seenAdUrls.has(href)) return;
-                if (href) seenAdUrls.add(href);
-
-                newUniqueAdsOnPage++;
-
-                anchor.parentNode.insertBefore(sanitizeAdNode(ad), anchor);
-                if (evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords)) {
-                    newlyMatchedCount++;
-                }
-            });
-
-            if (newUniqueAdsOnPage === 0) {
-                noMorePages = true;
-                stopReason = "end";
+            // Teprve úspěšně zpracovaná stránka posune kurzor pro další kliknutí.
+            pagesScanned++;
+            visitedPages.add(url).add(base);
+            paginationState = following;
+            if (following.reason || visitedPages.has(following.url)) {
+                stopReason = following.reason || "cycle";
                 break;
             }
         } catch (err) {
+            if (signal.aborted) return;
             console.error("Chyba při načítání stránky Bazoše:", err);
             stopReason = "error";
             break;
         }
     }
 
-    isFetchingMore = false;
+    noMorePages = stopReason === "end";
+    search.loadingPages = false;
     updateStatusText();
     finishLoadingState(btn, { newlyMatchedCount, pagesScanned, stopReason });
 
-    enrichAdsFromDetails();
+    search.queue.length = 0;
+    enrichAdsFromDetails(search);
 }
 
 // Sestaví řadu štítků z výsledků analyzeAdText (používá se v seznamu i na detailu inzerátu)
@@ -1242,13 +1655,29 @@ function buildBadges(stats, vin = null) {
         container.appendChild(tag);
     };
 
-    if (stats.year !== null) add("bss-tag-year", `📅 ${stats.year}`);
-    if (stats.powerKw !== null) add("bss-tag-power", `⚡ ${stats.powerKw} kW`);
+    if (stats.year !== null) {
+        const source = stats.yearSource;
+        const prefix = source === "registration" || source === "model" ? YEAR_LABELS[source] + " " : "";
+        const details = Object.keys(YEAR_LABELS)
+            .filter(key => stats.years[key] != null)
+            .map(key => `${YEAR_LABELS[key]}: ${stats.years[key]}`);
+        add("bss-tag-year", `📅 ${prefix}${stats.year}`, details.join("\n"));
+    }
+    if (stats.powerKw !== null) {
+        const { seller, stated, tp } = stats.power;
+        const reading = seller ?? stated ?? tp;
+        const format = item => item.kw.toLocaleString("cs-CZ", { maximumFractionDigits: 2 }) + " kW";
+        const label = reading === tp ? "TP " : seller ? "Prodejce " : "";
+        const extra = tp && reading !== tp ? ` · TP ${format(tp)}` : "";
+        const original = reading.unit === "koni" ? "koní" : reading.unit.toUpperCase();
+        const title = `Výkon použitý pro filtr: ${reading.value.toLocaleString("cs-CZ")} ${original}`;
+        add("bss-tag-power", `⚡ ${label}${format(reading)}${extra}`, title);
+    }
     if (stats.ccm !== null) {
         add(
             "bss-tag-ccm",
-            `🔧 ${stats.ccmInferred ? "~" : ""}${stats.ccm} ccm`,
-            stats.ccmInferred ? "Odhad podle názvu modelu – objem není v inzerátu" : ""
+            `🔧 ${stats.ccmInferred ? "≈ " : ""}${stats.ccm.toLocaleString("cs-CZ")} cm³`,
+            stats.ccmInferred ? "Katalogový odhad podle modelu a dostupných údajů o generaci" : ""
         );
     }
     stats.detectedFuels.forEach((key) => add("bss-tag-fuel", `⛽ ${FUEL_PATTERNS[key].label}`));
@@ -1297,22 +1726,22 @@ function buildVinCheckLink(vin) {
     return link;
 }
 
+function readAdDetail(doc) {
+    const header = doc.querySelector("h1.nadpisdetail");
+    const description = doc.querySelector(".popisdetail");
+    // Chybějící blok nenahrazujeme textem celé stránky ani podobnými inzeráty.
+    if (!header || !description) return null;
+    const title = visibleTextOf(header);
+    return title ? { title, text: visibleTextOf(description) } : null;
+}
+
 function initDetailBadges() {
     if (document.querySelector(".bss-detail-badges")) return;
-
-    const h1 = document.querySelector("h1.nadpisdetail") || document.querySelector("h1");
-    if (!h1) return;
-
-    const titleText = h1.textContent || "";
-    // Text popisu hledáme v okolí nadpisu; když není jasný blok, použijeme nejbližší rodič
-    const descEl =
-        document.querySelector(".popisdetail") ||
-        document.querySelector(".popis") ||
-        h1.parentElement;
-    const descText = (descEl ? visibleTextOf(descEl) : "").slice(0, 4000);
-
-    const fullText = `${titleText} ${descText}`;
-    const stats = analyzeAdText(fullText, titleText);
+    const detail = readAdDetail(document);
+    if (!detail) return;
+    const h1 = document.querySelector("h1.nadpisdetail");
+    const fullText = `${detail.title} ${detail.text}`;
+    const stats = analyzeAdText(fullText, detail.title, "detail");
     const vin = findVinInText(fullText);
 
     const bar = buildBadges(stats, vin);
@@ -1324,15 +1753,32 @@ function initDetailBadges() {
 
 
 // ---- Doplnění údajů z detailu inzerátu ----
-// Výpis Bazoše ukazuje jen zkrácený popis, takže km, rok nebo palivo často chybí.
-// U inzerátů, kterým něco chybí, stáhneme detail (po jednom, s pauzou, s cache v sessionStorage).
-const DETAIL_CACHE_KEY = IS_MOTO ? "bss_moto_detail_cache" : "bss_car_detail_cache";
+// Starší cache obsahovala i okolní stránku a zkracovala dlouhé popisy.
+const DETAIL_CACHE_KEY = IS_MOTO ? "bss_moto_detail_cache_v2" : "bss_car_detail_cache_v2";
 const DETAIL_DELAY_MS = 1500;
-let isEnrichingDetails = false;
+const DETAIL_TTL_MS = 15 * 60 * 1000;
 
-function needsDetailData(stats) {
-    if (IS_MOTO) return stats.ccm === null || stats.year === null || stats.mileageKm === null;
-    return stats.year === null || stats.mileageKm === null || stats.detectedFuels.length === 0;
+function needsDetailData(stats, filters, normalized = "", title = "") {
+    const keywords = checkKeywords(normalized, filters);
+    if (keywords.blocked) return false;
+    if (filters.model && !modelMatches(normalized, filters.model)) {
+        // Zkrácený výpis bez modelu ověříme. Jednoznačný nadpis jiné řady přeskočíme.
+        const brand = ACTIVE_DATA[filters.brand];
+        const heading = normalizeText(title).trim();
+        const anotherModel = brand?.models.some(model => {
+            if (model === filters.model || normalizeText(filters.model).startsWith(normalizeText(model))) return false;
+            const name = normalizeText(brand.name + " " + model);
+            return heading.startsWith(name) && !/^[a-z0-9]/.test(heading.slice(name.length));
+        });
+        return !anotherModel;
+    }
+    if ((filters.powerMin != null || filters.powerMax != null) && stats.powerKw === null) return true;
+    if ((filters.yearMin || filters.yearMax) && stats.yearSource !== "production") return true;
+    if (filters.kmMax != null && (!stats.mileage || stats.mileage.approximate)) return true;
+    if (IS_MOTO && (filters.ccmMin || filters.ccmMax) && (stats.ccm === null || stats.ccmInferred)) return true;
+    if (!IS_MOTO && filters.fuel && !stats.detectedFuels.length && !stats.excludedFuels.includes(filters.fuel)) return true;
+    // Vyloučené slovo může být až za koncem náhledu.
+    return !keywords.satisfied || keywords.hasExclusions;
 }
 
 function readDetailCache() {
@@ -1343,25 +1789,25 @@ function readDetailCache() {
     }
 }
 
-async function fetchDetailText(url) {
+async function fetchDetailText(url, signal) {
     if (new URL(url, window.location.href).origin !== window.location.origin) {
         throw new Error("Detail mimo Bazoš se nestahuje");
     }
     const cache = readDetailCache();
-    if (cache[url]) return cache[url];
+    if (cache[url]?.expires > Date.now()) return { ...cache[url].value, expires: cache[url].expires };
 
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const response = await fetch(url, { signal });
+    signal?.throwIfAborted();
+    if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status, response });
 
     const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-    const h1 = doc.querySelector("h1.nadpisdetail") || doc.querySelector("h1");
-    const title = h1 ? h1.textContent.trim() : "";
-    let text = doc.body ? visibleTextOf(doc.body) : "";
-    const cut = text.search(/Podobné inzeráty|Odeslat zprávu|Kontakt na prodejce/i);
-    if (cut > 0) text = text.slice(0, cut);
-
-    const value = { title, text: text.slice(0, 6000) };
-    cache[url] = value;
+    signal?.throwIfAborted();
+    const value = readAdDetail(doc);
+    if (!value) throw new Error("Nenalezen nadpis nebo popis detailu");
+    for (const key of Object.keys(cache)) {
+        if (!(cache[key]?.expires > Date.now())) delete cache[key];
+    }
+    cache[url] = { value, expires: Date.now() + DETAIL_TTL_MS };
     const keys = Object.keys(cache);
     if (keys.length > 300) delete cache[keys[0]]; // omezíme velikost cache v sessionStorage
     try {
@@ -1369,93 +1815,133 @@ async function fetchDetailText(url) {
     } catch (e) {
         // plná nebo nedostupná paměť – cache jen nepoužijeme
     }
-    return value;
+    return { ...value, expires: cache[url].expires };
 }
 
 // Hodnoty z detailu mají přednost; když chybí, použije se výpis
 function mergeStats(listStats, detailStats) {
     const mileage = (listStats.mileage?.priority ?? 0) > (detailStats.mileage?.priority ?? 0)
         ? listStats.mileage : detailStats.mileage;
-    const pick = (key) => (detailStats[key] !== null ? detailStats[key] : listStats[key]);
-    return {
-        powerKw: pick("powerKw"),
-        year: pick("year"),
+    const yearInfo = selectYear({ ...listStats.years, ...detailStats.years });
+    const merged = {
+        ...mergePower(listStats.power, detailStats.power),
+        ...yearInfo,
         mileage,
         mileageKm: mileage?.min ?? null,
-        ccm: pick("ccm"),
-        ccmInferred: detailStats.ccm !== null ? detailStats.ccmInferred : listStats.ccmInferred,
-        detectedFuels: [...new Set([...listStats.detectedFuels, ...detailStats.detectedFuels])],
+        ...mergeCcm(listStats, detailStats, yearInfo),
+        ...combineFuels(detailStats, listStats),
         classification: detailStats.classification.kind === "unknown"
             ? listStats.classification : detailStats.classification,
     };
-}
-
-// Najde další inzerát, kterému chybí údaje a který má smysl stáhnout (ostatní označí jako hotové)
-function nextAdNeedingDetails() {
-    const filters = getFormFilters();
-    for (const ad of document.querySelectorAll(".inzeraty.inzeratyflex")) {
-        if (ad.dataset.bssDetail === "1") continue;
-
-        const link = ad.querySelector("h2.nadpis a");
-        const titleEl = ad.querySelector(".nadpis");
-        const descEl = ad.querySelector(".popis");
-        const titleText = titleEl ? titleEl.textContent : "";
-        const listText = `${titleText} ${descEl ? descEl.textContent : ""}`;
-
-        const listStats = ad._bssStats ??= analyzeAdText(listText, titleText);
-        // Po vypnutí skrývání musí jít přeskočený detail znovu zařadit.
-        if (isHiddenByType(listStats, filters)) continue;
-        const skip =
-            !link ||
-            (filters.model && !modelMatches(normalizeText(listText), filters.model));
-        if (skip) {
-            ad.dataset.bssDetail = "1";
-            continue;
-        }
-
-        if (!needsDetailData(listStats)) {
-            ad.dataset.bssDetail = "1";
-            continue;
-        }
-        return { ad, link, listStats };
+    const list = listStats.evidence;
+    const detail = detailStats.evidence;
+    const evidence = { detectedFuels: {} };
+    if (merged.powerKw !== null) {
+        const role = merged.power.seller ? "seller" : merged.power.stated ? "stated" : "tp";
+        evidence.powerKw = merged.power[role] === detailStats.power[role] ? detail.powerKw : list.powerKw;
     }
-    return null;
+    if (merged.year !== null) evidence.year = detailStats.yearSource === merged.yearSource ? detail.year : list.year;
+    if (mileage) evidence.mileageKm = mileage === detailStats.mileage ? detail.mileageKm : list.mileageKm;
+    for (const fuel of merged.detectedFuels) {
+        evidence.detectedFuels[fuel] = detail.detectedFuels[fuel] ?? list.detectedFuels[fuel];
+    }
+    if (merged.ccm !== null) {
+        const origin = [detailStats, listStats].find(s => s.ccm === merged.ccm && s.ccmInferred === merged.ccmInferred);
+        evidence.ccm = origin?.evidence.ccm ?? {
+            source: "combined", confidence: "low",
+            excerpt: [listStats.ccmText, detailStats.ccmText].map(text => text.slice(0, 50)).join(" … ")
+        };
+    }
+    return { ...merged, evidence };
 }
 
-async function enrichAdsFromDetails() {
-    if (isEnrichingDetails) return;
-    isEnrichingDetails = true;
+// Viditelné nabídky první, pak neúplné a nakonec ty s již známým rozporem.
+function detailPriority(ad, stats, filters) {
+    if (ad.style.display !== "none") return 0;
+    const outside = (value, min, max) => value != null &&
+        ((min != null && value < min) || (max != null && value > max));
+    const conflict = outside(stats.powerKw, filters.powerMin, filters.powerMax) ||
+        (stats.yearSource === "production" && outside(stats.year, filters.yearMin, filters.yearMax)) ||
+        (!stats.ccmInferred && outside(stats.ccm, filters.ccmMin, filters.ccmMax)) ||
+        (!stats.mileage?.approximate && outside(stats.mileageKm, null, filters.kmMax));
+    return conflict ? 2 : 1;
+}
 
-    const statusEl = document.getElementById("bss-status");
+function nextAdNeedingDetails(search = activeSearch) {
+    const filters = search?.filters ?? getFormFilters();
+    const queue = search?.queue ?? [];
+    if (queue.length) return queue.shift();
+    if (!hasActiveClientFilters(filters)) return null;
+    for (const ad of document.querySelectorAll(".inzeraty.inzeratyflex")) {
+        if (ad.dataset.bssDeleted || search?.skipped.has(ad)) continue;
+        if (ad.dataset.bssDetail === "1" && ad._bssExpires > Date.now()) continue;
+        const link = ad.querySelector("h2.nadpis a");
+        if (!link) continue;
+        const { title, rawText } = listingText(ad);
+        const listStats = ad._bssStats ??= analyzeAdText(rawText, title);
+        if (isHiddenByType(listStats, filters)) continue;
+        if (ad._bssDetail || needsDetailData(listStats, filters, normalizeText(rawText), title)) {
+            queue.push({ ad, link, listStats, priority: detailPriority(ad, listStats, filters) });
+        }
+    }
+    queue.sort((a, b) => a.priority - b.priority);
+    return queue.shift() ?? null;
+}
+
+function applyDetail({ ad, listStats }, { title, text, expires }) {
+    const rawText = `${title} ${text}`;
+    const detailStats = analyzeAdText(rawText, title, "detail");
+    ad._bssStats = mergeStats(listStats, detailStats);
+    ad._bssDetail = { title, rawText };
+    ad._bssVin = findVinInText(rawText);
+    ad.dataset.bssDetail = "1";
+    ad._bssExpires = expires ?? Date.now() + DETAIL_TTL_MS;
+}
+
+async function enrichAdsFromDetails(search = activeSearch ?? startSearch(getFormFilters())) {
+    const { filters, controller: { signal } } = search;
+    if (search.loadingDetails || signal.aborted || Date.now() < pausedUntil) return;
+    search.loadingDetails = true;
+    const status = document.getElementById("bss-status");
     try {
-        let job;
-        while ((job = nextAdNeedingDetails())) {
-            // Pokud uživatel mezitím kliknul na načítání dalších stránek, přerušíme dotahování detailů
-            if (isFetchingMore) break;
-
-            const { ad, link, listStats } = job;
-            ad.dataset.bssDetail = "1";
-            if (statusEl) statusEl.textContent = "⏳ Doplňuji údaje z detailů inzerátů…";
-
-            try {
-                const detail = await fetchDetailText(link.href);
-                const fullDetailText = `${detail.title} ${detail.text}`;
-                const detailStats = analyzeAdText(fullDetailText, detail.title);
-                ad._bssStats = mergeStats(listStats, detailStats);
-                ad._bssVin = findVinInText(fullDetailText);
-
-                const filters = getFormFilters();
-                evaluateSingleAd(ad, filters, parseKeywords(filters.keywordsIn), parseKeywords(filters.keywordsOut));
-                updateStatusText();
-            } catch (err) {
-                console.warn("Detail inzerátu se nepodařilo načíst, doplňování zastavuji:", err);
-                break; // při chybě (např. 429) nepokračujeme dál
+        while (!signal.aborted && !search.loadingPages && Date.now() >= pausedUntil) {
+            const job = nextAdNeedingDetails(search);
+            if (!job) break;
+            const { ad, link } = job;
+            if (status) status.textContent = "⏳ Doplňuji údaje z detailů inzerátů…";
+            for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                    const detail = await fetchDetailText(link.href, signal);
+                    if (signal.aborted) return;
+                    applyDetail(job, detail);
+                    evaluateSingleAd(ad, filters, parseKeywords(filters.keywordsIn), parseKeywords(filters.keywordsOut));
+                    break;
+                } catch (err) {
+                    if (signal.aborted) return;
+                    if (err.status === 429) {
+                        search.queue.unshift(job);
+                        pauseRequests(err.response);
+                        return;
+                    }
+                    if (err.status === 404 || err.status === 410) {
+                        ad.dataset.bssDeleted = "1";
+                        ad.style.display = "none";
+                        break;
+                    }
+                    const transient = !err.status || err.status === 408 || err.status >= 500;
+                    if (!transient || attempt > 0) {
+                        search.skipped.add(ad);
+                        break;
+                    }
+                    await sleep(2 * DETAIL_DELAY_MS, signal);
+                    if (signal.aborted || search.loadingPages || Date.now() < pausedUntil) return;
+                }
             }
-            await sleep(DETAIL_DELAY_MS);
+            await sleep(DETAIL_DELAY_MS, signal);
         }
     } finally {
-        isEnrichingDetails = false;
-        if (!isFetchingMore) updateStatusText();
+        search.loadingDetails = false;
+        if (!signal.aborted && !search.loadingPages) updateStatusText();
     }
 }
 

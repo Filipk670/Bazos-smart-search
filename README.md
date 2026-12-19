@@ -1,5 +1,7 @@
 # Bazoš Smart Search
 
+[Novinky ve verzi 0.8.0](RELEASE_NOTES.md) · [Stažení vydaných verzí](https://github.com/Filipk670/Bazos-smart-search/releases)
+
 <img width="1265" height="349" alt="Snímek obrazovky 2026-10-30 165838" src="https://github.com/user-attachments/assets/eb6165d7-8515-49f9-bc32-ac2e12cf6e87" />
 
 Chytré filtrování pro český Bazoš (`auto.bazos.cz` a `motorky.bazos.cz`). Rozšíření do prohlížeče, které přidává pokročilé filtry, automaticky vyhazuje náhradní díly a na pozadí samo dotahuje další inzeráty z dalších stránek.
@@ -7,7 +9,7 @@ Chytré filtrování pro český Bazoš (`auto.bazos.cz` a `motorky.bazos.cz`). 
 ## Hlavní funkce
 <img width="747" height="196" alt="Snímek obrazovky 2026-10-30 170125" src="https://github.com/user-attachments/assets/830201dd-867d-410f-925f-569a6b2d894c" />
 
-*   **Pokročilé filtry:** Filtrování podle výkonu (kW/PS), roku výroby, maximálního nájezdu, objemu motoru (ccm) a přesného modelu.
+*   **Pokročilé filtry:** Filtrování podle výkonu (kW/PS/HP), roku výroby, maximálního nájezdu, objemu motoru (ccm) a přesného modelu.
 *   **Chytrá extrakce dat:** Skript čte texty inzerátů a automaticky z nich vytahuje skryté parametry, které Bazoš normálně neumí filtrovat. Zvládá přečíst i české patvary jako `najeto 185tkm` nebo `396xxx`.
 *   **Vizuální štítky:** Ke každému inzerátu rovnou přidává barevné štítky s palivem, rokem a výkonem.
 *   **Auto-Fetch (Nekonečné načítání):** Pokud tvému přísnému filtru vyhovují na první stránce jen 2 auta, addon sám na pozadí bleskově projde další stránky Bazoše a dosype ti na obrazovku další vyhovující inzeráty.
@@ -15,18 +17,30 @@ Chytré filtrování pro český Bazoš (`auto.bazos.cz` a `motorky.bazos.cz`). 
 *   **Kontrola VIN:** Pokud prodejce uvede v textu VIN kód, addon vygeneruje tlačítko pro rychlé ověření historie vozidla přes Autokuk.cz.
 *   **Čistý design:** Možnost jedním kliknutím skrýt levé menu kategorií a původní Bazoš vyhledávání pro maximální přehlednost.
 
+## Klíčová slova
+
+Výrazy oddělujte čárkou. Hledání rozlišuje celá slova, ignoruje velikost písmen i diakritiku a zohledňuje běžné zápory. Například `bez ABS` nesplní požadavek `ABS`. Pokud chcete vyřadit inzeráty bez technického průkazu, do pole **Nesmí obsahovat** napište `bez TP`.
+
+- **Všechny** vyžaduje každý zadaný výraz. Při volbě **Alespoň jeden** stačí libovolný z nich. V obou režimech inzerát vyřadí kterýkoli nalezený zakázaný výraz.
+- **Hledat i synonyma** rozšíří hledání v obou polích pro tažné zařízení, automatickou převodovku, pohon 4×4 a klimatizaci. Třeba `automat` najde i DSG, zatímco samotná automatická klimatizace požadavek nesplní.
+- Uvozovky zachovají přesnou frázi i při zapnutých synonymech. Výraz `„tažné zařízení“` vyžaduje obě slova vedle sebe. Čárka uvnitř uvozovek patří do fráze.
+
 ## 🛠️ Instalace (Chrome, Brave, Edge)
 
 Jelikož rozšíření zatím není v oficiálním obchodu Chrome Web Store, instaluje se v režimu pro vývojáře:
 
-1. Stáhněte si tento repozitář (zelené tlačítko **Code** -> **Download ZIP**) a rozbalte složku do počítače.
+1. V [přehledu vydání](https://github.com/Filipk670/Bazos-smart-search/releases) stáhněte soubor `Bazos-Smart-Search-v0.8.0.zip` a rozbalte ho do složky, kterou ponecháte v počítači. Pro vývoj můžete použít také **Code → Download ZIP**.
 2. Otevřete prohlížeč a do adresního řádku zadejte:
    * Chrome: `chrome://extensions/`
    * Brave: `brave://extensions/`
    * Edge: `edge://extensions/`
 3. Vpravo nahoře zapněte **Režim pro vývojáře** (Developer mode).
-4. Vlevo nahoře klikněte na **Načíst rozbalené** (Load unpacked) a vyberte rozbalenou složku `bazos-smart-search`.
+4. Klikněte na **Načíst rozbalené** (Load unpacked) a vyberte složku přímo obsahující `manifest.json`.
 5. Hotovo! Otevřete [auto.bazos.cz](https://auto.bazos.cz) nebo [motorky.bazos.cz](https://motorky.bazos.cz) a chytrý panel se automaticky zobrazí nahoře nad inzeráty.
+
+### Aktualizace rozbaleného rozšíření
+
+Nahraďte soubory v původní instalační složce obsahem nového balíčku. Ve správě rozšíření klikněte u Bazoš Smart Search na ikonu obnovení. Zkontrolujte verzi 0.8.0 a obnovte otevřené stránky Bazoše.
 
 ## Technologie
 
@@ -37,14 +51,43 @@ Jelikož rozšíření zatím není v oficiálním obchodu Chrome Web Store, ins
 
 ## Testy
 
-Testy vyžadují Node.js a fungují bez připojení k Bazoši i bez instalace balíčků. Z kořenové složky projektu spusťte oba příkazy.
+Testy vyžadují Node.js a fungují bez připojení k Bazoši i bez instalace balíčků. Z kořenové složky projektu spusťte následující příkazy.
 
 ```sh
 node tests/classification.cjs
 node tests/mileage.cjs
+node tests/year.cjs
+node tests/fuel.cjs
+node tests/power.cjs
+node tests/models.cjs
+node tests/ccm.cjs
+node tests/detail.cjs
+node tests/keywords.cjs
+node tests/pagination.cjs
+node tests/queue.cjs
 ```
 
+Pro [měření kvality na 532 ukázkách](tests/quality-results.md) spusťte `node tests/quality.cjs`. Porovnání vyžaduje Git s historií obsahující oba výchozí commity `5a6ddbb` a `5dc5b11`.
+
 U neúplného nájezdu jako `396xxx` se zobrazí rozsah ≈ 396 000–396 999 km. Pokud limit leží uvnitř rozsahu a část možných hodnot ho překračuje, inzerát se zobrazí jen při zapnuté volbě pro chybějící údaje a nejistý nájezd. Zápisy jako `185k` bez jednotky vyžadují souvislost s nájezdem, aby se nezaměnily s cenou.
+
+Výkon lze zadat s desetinnou čárkou i tečkou. Filtr porovnává nezaokrouhlené hodnoty. PS a „koně“ chápe jako metrické koňské síly, HP jako mechanické. Při zápisu „v TP 35 kW, otevřená na 55 kW“ zobrazí oba údaje a filtruje podle výkonu uváděného prodejcem (55 kW).
+
+## Objem motorek
+
+Údaj s jednotkou cm³, cm3, ccm nebo cc má přednost před katalogovým odhadem i po načtení detailu. Odhad poznáte podle ≈. U modelů s více generacemi rozhoduje modelový rok, poté rok výroby nebo rok uvedený v nabídce. Samotná registrace nestačí. Pokud chybí použitelný rok i jednoznačná varianta, objem zůstane neznámý.
+
+U MT-03 platí dosavadní pravidlo do roku 2014 včetně 660 cm³ a od roku 2016 včetně 321 cm³. Pro rok 2015 se objem neodhaduje. U dalších modelů používáme následující podklady výrobců.
+
+| Model | Podklady pro rozlišení generací |
+|---|---|
+| Yamaha MT-09 | Evropské tabulky uvádějí [847 cm³ pro rok 2020](https://cdn2.yamaha-motor.eu/prod/product-assets/2020/MT09/Factsheets/2020-MT09_en.pdf#page=4) a [890 cm³ pro rok 2021](https://cdn2.yamaha-motor.eu/prod/product-assets/2021/MT09/Factsheets/2021-MT09_en.pdf#page=4). |
+| Yamaha XSR900 | Od [první generace s 847 cm³](https://cdn2.yamaha-motor.eu/prod/product-assets/2016/XS850/Factsheets/2016-XS850_en.pdf#page=4) k [890 cm³ od roku 2022](https://cdn2.yamaha-motor.eu/prod/product-assets/2022/XS850/Factsheets/2022-XS850_en-GB.pdf#page=4). |
+| Honda Africa Twin | [Historie generací](https://www.honda.co.uk/engineroom/events/motorcycle-live-2019/africa-twin/) a údaje pro [XRV650 a XRV750](https://global.honda/en/AfricaTwin/history/stories/1990/), [CRF1000L](https://www.honda.co.uk/content/dam/local/uk/brochures/motorcycles/MC-BROCHURE%20ADVENTURE%20WEB%20PDF%2016YM.pdf#page=5) a [CRF1100L](https://www.honda.co.uk/content/dam/local/uk/brochures/motorcycles/19YMBrochures/Book_AfricaTwin2020_LR.pdf#page=8). |
+| KTM 390 Duke | [373 cm³ pro rok 2023](https://www.ktm.com/en-cy/models/naked-bike/2023-ktm-390-duke/technical-specifications.html) a [398,7 cm³ od roku 2024](https://www.ktm.com/en-ie/models/naked-bike/2024-ktm-390-duke.html). |
+| KTM 390 Adventure | [373,2 cm³ pro rok 2024](https://press.ktm.com/news-the-2024-ktm-390-adventure-brings-new-colourways-along-for-the-ride?id=188417&l=uk&menueid=5904) a [398,7 cm³ u nové generace R](https://press.ktm.com/news-ktm-390-adventure-r?id=221158&l=japan&menueid=7004). |
+| Triumph Street Triple | [Starší motor přibližně 675 cm³](https://www.triumphmotorcycles.co.uk/media-library/512C16C539124EC4A92BE0FBB761D8C8.pdf#page=145), [nová generace 765 cm³ v roce 2017](https://www.triumphmotorcycles.co.uk/our-story/brand-timeline) a [souběžné varianty S včetně 660 cm³](https://media.triumphmotorcycles.co.uk/image/upload/q_auto:eco/sitecoremedialibrary/media-library/files/central-marketing-team/tyre%20selector/issue%2029/ts_jp_29.pdf#page=17). |
+| Triumph Speed Triple | [Generace 1050 a 1200 podle ročníku](https://media.triumphmotorcycles.co.uk/image/upload/q_auto:eco/sitecoremedialibrary/media-library/files/central-marketing-team/tyre%20selector/issue%2029/ts_jp_29.pdf#page=16) a [objem 1160 cm³ u 1200 RS](https://www.triumphmotorcycles.co.uk/motorcycles/roadsters/speed-triple/speed-triple-1200-rs). |
 
 ## 📄 Licence
 

@@ -9,7 +9,7 @@ const CAR_DATA = {
     vw: {
         name: "Volkswagen",
         path: "/volkswagen/",
-        models: ["Golf", "Passat", "Tiguan", "Touran", "Touareg", "Polo", "Arteon", "Caddy", "Sharan", "Transporter", "Multivan", "Caravelle", "Up!", "Scirocco", "ID.3", "ID.4", "ID.5", "ID.7", "ID. Buzz", "T-Roc", "T-Cross", "Taigo", "Tayron", "Taos", "Amarok", "Crafter", "Beetle", "Bora", "Jetta", "Vento", "Lupo", "Fox", "Phaeton", "Eos", "LT"]
+        models: ["Golf", "Passat", "Tiguan", "Touran", "Touareg", "Polo", "Arteon", "Caddy", "Sharan", "Transporter", "Multivan", "Caravelle", "California", "Up!", "Scirocco", "ID.3", "ID.4", "ID.5", "ID.7", "ID. Buzz", "T-Roc", "T-Cross", "Taigo", "Tayron", "Taos", "Amarok", "Crafter", "Beetle", "Bora", "Jetta", "Vento", "Lupo", "Fox", "Phaeton", "Eos", "LT"]
     },
     audi: {
         name: "Audi",
@@ -499,17 +499,36 @@ const MOTO_DATA = {
 };
 
 // Orientační objem motoru (ccm) podle názvu modelu.
-// Použije se jen tehdy, když objem není v inzerátu uveden (u štítku se zobrazí jako "~").
-// Hodnoty jsou katalogové a orientační; u některých verzí/ročníků se můžou lišit.
+// Použije se jen tehdy, když objem není v inzerátu uveden (štítek s ≈).
+// Katalogové odhady v cm³. Rozmezí platí včetně obou mezí.
+// U více generací vyžadujeme rok nebo jednoznačné označení varianty.
 const MOTO_CCM = {
     // CFMoto
     "300NK": 292, "450SR": 449, "450MT": 449, "650NK": 649, "650MT": 649, "700MT": 693, "700CL-X": 693, "800NK": 799, "800MT": 799,
     // Yamaha
-    "MT-03": 321, "MT-07": 689, "MT-09": 889, "MT-10": 998, "MT-125": 125, "YZF-R1": 998, "YZF-R3": 321, "YZF-R6": 599, "YZF-R125": 125,
-    "XSR700": 689, "XSR900": 888, "Tenere 700": 689, "Tracer 7": 689, "Tracer 9": 890,
+    "MT-03": [
+        { to: 2014, ccm: 660 },
+        { from: 2016, ccm: 321 }
+    ],
+    "MT-09": [
+        { from: 2014, to: 2020, ccm: 847 },
+        { from: 2021, ccm: 890 }
+    ],
+    "XSR900": [
+        { from: 2016, to: 2021, ccm: 847 },
+        { from: 2022, ccm: 890 }
+    ],
+    "MT-07": 689, "MT-10": 998, "MT-125": 125, "YZF-R1": 998, "YZF-R3": 321, "YZF-R6": 599, "YZF-R125": 125,
+    "XSR700": 689, "Tenere 700": 689, "Tracer 7": 689, "Tracer 9": 890,
     // Honda
     "CB 500": 471, "CB 650": 649, "CB 1000R": 998, "CBR 125": 125, "CBR 500R": 471, "CBR 650": 649, "CBR 1000RR": 999,
-    "CBF 600": 599, "CB 600F Hornet": 599, "CB 750 Hornet": 755, "NC 750": 745, "Africa Twin": 1084, "PCX 125": 125,
+    "CBF 600": 599, "CB 600F Hornet": 599, "CB 750 Hornet": 755, "NC 750": 745, "PCX 125": 125,
+    "Africa Twin": [
+        { from: 1988, to: 1989, ccm: 647, variant: /\bxrv[ -]?650\b/ },
+        { from: 1990, to: 2003, ccm: 742, variant: /\bxrv[ -]?750t?\b/ },
+        { from: 2016, to: 2019, ccm: 998, variant: /\bcrf[ -]?1000\s?l\b/ },
+        { from: 2020, ccm: 1084, variant: /\bcrf[ -]?1100\s?l\b/ }
+    ],
     // Kawasaki
     "Z125": 124, "Z400": 399, "Z650": 649, "Z750": 748, "Z900": 948, "Z900RS": 948, "Z1000": 1043, "Ninja 400": 399,
     "Ninja 650": 649, "ZX-6R": 636, "ZX-10R": 998, "Versys 650": 649, "Versys 1000": 1043, "ER-6n": 649, "KLE 500": 498,
@@ -518,10 +537,27 @@ const MOTO_CCM = {
     // BMW
     "G 310 R": 313, "G 310 GS": 313, "F 750 GS": 853, "F 850 GS": 853, "F 900 R": 895, "F 900 XR": 895, "R 1250 GS": 1254, "S 1000 RR": 999,
     // KTM
-    "Duke 125": 124, "Duke 390": 373, "Duke 690": 693, "Duke 790": 799, "Duke 890": 889, "Super Duke 1290": 1301,
-    "Adventure 390": 373, "Adventure 790": 799, "Adventure 890": 889, "Adventure 1290": 1301, "Enduro 690": 693, "SMC 690": 693,
+    "Duke 390": [
+        { from: 2013, to: 2023, ccm: 373 },
+        { from: 2024, ccm: 398.7 }
+    ],
+    "Adventure 390": [
+        { from: 2020, to: 2024, ccm: 373.2 },
+        { from: 2025, ccm: 398.7 }
+    ],
+    "Duke 125": 124, "Duke 690": 693, "Duke 790": 799, "Duke 890": 889, "Super Duke 1290": 1301,
+    "Adventure 790": 799, "Adventure 890": 889, "Adventure 1290": 1301, "Enduro 690": 693, "SMC 690": 693,
     // Triumph
-    "Street Triple": 765, "Speed Triple": 1160, "Tiger 900": 888, "Tiger 1200": 1160, "Trident 660": 660,
+    "Street Triple": [
+        { from: 2007, to: 2016, ccm: 674.8, variant: /\bstreet\s?triple\s?675\b/ },
+        { from: 2017, ccm: 765, variant: /\bstreet\s?triple\s?765\b/ },
+        { from: 2017, ccm: 660, variant: /\bstreet\s?triple(?: s)?\s?660\b/, requires: /\bstreet\s?triple s\b/ }
+    ],
+    "Speed Triple": [
+        { from: 2005, to: 2020, ccm: 1050, variant: /\bspeed\s?triple\s?1050\b/ },
+        { from: 2021, ccm: 1160, variant: /\bspeed\s?triple\s?1200\b/ }
+    ],
+    "Tiger 900": 888, "Tiger 1200": 1160, "Trident 660": 660,
     // Aprilia
     "RS 125": 125, "RS 660": 659, "Tuono 125": 125, "Tuono 660": 659
 };
@@ -530,28 +566,27 @@ const MOTO_CCM = {
 const FUEL_PATTERNS = {
     diesel: {
         label: "Nafta",
-        regex: /(?<!\p{L})(naft[aouyě]|naftov[aéý]|diesel|dieslov[aéý]|tdi|sdi|hdi|ehdi|bluehdi|dci|cdti|tdci|jtd|jtdm|multijet|crdi|d4d|d-4d|di-d|did|cdi|bluetec|td|tds|crd|d3|d4|d5|2\.0d|3\.0d|1\.9d|1\.7d|\d[.,]\d\s?d|(?<![\p{N}.,])[1-7]\d{2}d)(?![\p{L}\p{N}])/iu
+        regex: /(?<!\p{L})(naft[aouye]|naftov[aey]|diesel|dies(?:e)?lov[aey]|tdi|sdi|hdi|ehdi|bluehdi|dci|cdti|tdci|jtd|jtdm|multijet|crdi|d4d|d-4d|di-d|did|cdi|bluetec|td|tds|crd|d3|d4|d5|2\.0d|3\.0d|1\.9d|1\.7d|\d[.,]\d\s?d|(?<![\p{N}.,])[1-7]\d{2}d)(?![\p{L}\p{N}])/iu
     },
     petrol: {
         label: "Benzín",
-        regex: /(?<!\p{L})(benz[ií]n\p{L}*|benzinov[aéý]|tsi|tfsi|fsi|mpi|htp|vti|puretech|tce|ecoboost|gdi|tgdi|t-gdi|vtec|i-vtec|vvti|vvt-i|skyactiv-g|skyactiv-x|16v|8v|1\.2i|1\.4i|1\.6i|1\.8i|2\.0i|1\.8t|\d[.,]\d\s?[it]|(?<![\p{N}.,])[1-7]\d{2}i)(?![\p{L}\p{N}])/iu
+        regex: /(?<!\p{L})(benz[ií]n\p{L}*|benzinov[aéý]|tsi|tfsi|fsi|mpi|htp|vti|puretech|tce|ecoboost|gdi|tgdi|t-gdi|vtec|i-vtec|vvti|vvt-i|skyactiv-g|skyactiv-x|1\.2i|1\.4i|1\.6i|1\.8i|2\.0i|1\.8t|\d[.,]\d\s?[it]|(?<![\p{N}.,])[1-7]\d{2}i)(?![\p{L}\p{N}])/iu
     },
-    lpg: {
-        label: "LPG/CNG",
-        regex: /(?<!\p{L})(lpg|cng|plyn|autoplyn)(?![\p{L}\p{N}])/iu
-    },
-    hybrid: {
-        label: "Hybrid",
-        regex: /(?<!\p{L})(hybrid|hybridn[ií]|phev|mhev)(?![\p{L}\p{N}])/iu
-    },
+    gas: { label: "Plyn", regex: /\bplyn\b/i },
+    lpg: { label: "LPG", regex: /\b(?:lpg|autoplyn)\b/i },
+    cng: { label: "CNG", regex: /\bcng\b/i },
+    hybrid: { label: "Hybrid", regex: /\bhybrid(?:ni)?\b/i },
+    hev: { label: "HEV", regex: /\b(?:hev|full[ -]?hybrid)\b/i },
+    phev: { label: "PHEV", regex: /\b(?:phev|plug[ -]?in[ -]?hybrid)\b/i },
+    mhev: { label: "MHEV", regex: /\b(?:mhev|mild[ -]?hybrid)\b/i },
     ev: {
         label: "Elektro",
-        regex: /(?<!\p{L})(elektro|elektromobil\p{L}*|bev|e-tron|enyaq|id\.3|id\.4|id\.5|kona\s?(?:ev|electric))(?![\p{L}\p{N}])/iu
+        regex: /(?<!\p{L})(elektro|elektromobil\p{L}*|bev|ev|e-tron|enyaq|id\.3|id\.4|id\.5|kona\s?(?:ev|electric))(?![\p{L}\p{N}])/iu
     }
 };
 
 // Modely, které se u žádné verze neprodávají se spalovacím motorem ani jako hybrid.
-// U nich je palivo vždy Elektro (i když popis zmiňuje něco jiného, např. "16V" u baterie).
+// Model hledáme jen v textu o nabízeném vozidle.
 // Záměrně bez modelů s hybridní nebo spalovací verzí (Kona, Niro, Ioniq, MG ZS, Seal U, Mazda MX-30 ...).
 const ELECTRIC_ONLY_REGEX = /(?<![\p{L}\p{N}])(tesla|model\s?3(?![\p{L}\p{N}])|model\s[sxy](?![\p{L}\p{N}])|enyaq|elroq|epiq|id[\s.]?(?:3|4|5|7|buzz)|e-?tron|ev\s?6|e-?soul|ioniq\s?[56]|atto\s?[23]|dolphin|seal(?!\s?(?:u|5|6)(?![\p{L}\p{N}]))|sealion\s?7|leaf|ariya|zoe|bz4x|solterra|ex30|ex90|c40|dacia\s?spring|taycan|i-?pace|eq[abces]|eqv|zs\s?ev|cyberster|cupra\s?(?:born|tavascan)|polestar\s?(?:[2-5]|7)|aceman|honda\s?e|eletre|nio\s?(?:et[57]|ec6)|zeekr\s?(?:001|007|009|7x|x)|xpeng\s?(?:g6|g9|p7)|lexus\s?rz|smart\s?#[13])(?![\p{L}\p{N}])/iu;
 
@@ -585,12 +620,10 @@ const PART_TITLE_REGEX = withoutDiacritics(/(?<![\p{L}\p{N}])(disk(?:y|ů|u|es)?
 // Hledání podle názvu zachytí i označení, která prodejci na Bazoši běžně píšou
 // (E 320 = Třída E, 320d = Řada 3, W211 = Třída E, Yuan Plus = Atto 3, R56 = Mini Cooper ...).
 // Vzory jsou psané pro normalizovaný text (malá písmena, bez diakritiky).
-// Pokud má model záznam zde, použijí se JEN tyto vzory – proto obsahují i základní název.
-// Označení, které patří více modelům téže značky (např. T5, Avant, Sportback), záměrně NEPŘIŘAZUJI,
-// aby se inzerát nezobrazil u špatného modelu.
+// Vzory zahrnují i původní názvy. Výjimky jako Ka/Ka+ a Soul/e-Soul musí zůstat oddělené.
 
 // Za číslem nesmí být další číslice (aby "E 220 000 km" nebylo E 220)
-const MODEL_CODE_END = "(?!\\s?\\d{3}|[.,]\\d|\\p{N})";
+const MODEL_CODE_END = "(?!\\s?\\d{3}(?!\\d)|[.,]\\d|\\p{N})";
 // Kód nesmí být součástí většího čísla nebo desetinného čísla ("1.8v" není "8v")
 const MODEL_CODE_PRE = "(?<![\\p{L}\\p{N}.,])";
 // Kód nesmí pokračovat dalším písmenem nebo číslicí
@@ -600,9 +633,33 @@ const modelCode = (src) => `${MODEL_CODE_PRE}(?:${src})${MODEL_WORD_END}`;
 const modelNum = (src) => `${MODEL_CODE_PRE}(?:${src})${MODEL_CODE_END}`;
 const bmwSeries = (n) => `(?:rada|serie)\\s?${n}${MODEL_CODE_END}`;
 
+// Samotná zkratka (např. IS nebo ML) vyžaduje značku přímo před kódem.
+// Číselné varianty fungují i na začátku nadpisu bez značky.
+const mercedesCode = code => modelCode("(?:mercedes(?:[ -]?benz)?|mb)[ -]+" + code);
+const lexusCodes = Object.fromEntries(
+    CAR_DATA.lexus.models.filter(code => code.length === 2).map(code => {
+        const key = code.toLowerCase();
+        return [code, [
+            modelCode("lexus[ -]+" + key),
+            modelCode("(?:lexus[ -]+|^)" + key + "[ -]?\\d{3}(?:h|d|t|e|h\\+)?")
+        ]];
+    })
+);
+
+// Číslo v dotazu na server zůstává stejné. Místně odlišíme rok a delší název.
+const MODEL_CONTEXT_PATTERNS = {
+    "XSR900": [modelCode("xsr[ -]?900")],
+    "2008": [modelCode("peugeot(?: model)?[ -]+(?:e[ -]?)?2008"), "^e-2008\\b"],
+    "350": [modelNum("350(?![ -]?ohc)" + MODEL_WORD_END)]
+};
+
 const MODEL_ALIASES = {
+    // Motorky – tovární označení a opačné pořadí čísla a názvu.
+    "Africa Twin": [modelCode("africa[ -]?twin"), ...MOTO_CCM["Africa Twin"].map(row => row.variant.source)],
+    "Duke 390": [modelCode("duke[ -]?390|390[ -]?duke")],
+    "Adventure 390": [modelCode("adventure[ -]?390|390[ -]?adventure")],
     // ŠKODA
-    "Octavia": ["octavi[ae]", "oktavi[ae]", "oktavka", "laura", modelCode("1[uz]|5e|o[1-4]")],
+    "Octavia": ["octavi[aei]", "oktavi[aei]", "oktavka", "laura", modelCode("1[uz]|5e|o[1-4]")],
     "Superb": ["superb", modelCode("3[tuv]|s[1-4]")],
     "Fabia": ["fabi[aei]", modelCode("6y|5j|nj|pj|f[1-4]")],
     "Kodiaq": ["kodia[kq]"],
@@ -680,7 +737,7 @@ const MODEL_ALIASES = {
     "GLC": ["glc(?!\\p{L})", modelCode("x25[34]|c25[34]")],
     "GLE": ["gle(?!\\p{L})", modelCode("w16[67]|c292")],
     "GLS": ["gls(?!\\p{L})", modelCode("x16[4-7]")],
-    "ML": [`ml\\s?\\d{2,3}${MODEL_CODE_END}`, modelCode("w16[34]")],
+    "ML": [mercedesCode("ml"), `ml\\s?\\d{2,3}${MODEL_CODE_END}`, modelCode("w16[34]")],
     "SLK": ["slk(?!\\p{L})", "slc(?!\\p{L})", modelCode("r17[012]")],
     "Vito": ["vito", "vita", "mixto", modelCode("w638|w447|w639|1(?:08|10|11|14|15|16|19)\\s?cdi|1(?:08|10)d")],
     // Pozn.: W639 je u Vito i Viana (stejný podvozek) – překryv je záměrný a nelze ho odstranit
@@ -754,7 +811,7 @@ const MODEL_ALIASES = {
     "Megane": ["megan[ae]"],
     "Laguna": ["lagun[au]"],
     "Talisman": ["talisman[a]?"],
-    "Thalia": ["thali[ie]"],
+    "Thalia": ["thali[aei]"],
     "Twingo": ["twing[ao]"],
     "Captur": ["captur[a]?", "kaptur"],
     "Kadjar": ["kadjar[a]?"],
@@ -780,7 +837,7 @@ const MODEL_ALIASES = {
 
     // OPEL (Caravan, Sports Tourer, OPC, Life, Tour, GTS nepřiřazuji – patří více modelům)
     "Astra": ["astr[au]", "gtc", "twintop", "bertone"],
-    "Insignia": ["insigni[ie]", "country\\s?tourer"],
+    "Insignia": ["insigni[aei]", "country\\s?tourer"],
     "Vectra": ["vectr[au]"],
     "Zafira": ["zafir[au]"],
     "Meriva": ["meriv[au]"],
@@ -877,16 +934,7 @@ const MODEL_ALIASES = {
     "Discovery Sport": ["discovery\\s?sport"],
     "Range Rover": ["range\\s?rover(?!\\s?(?:evoque|sport|velar))", "vogue", "autobiography", modelCode("l322|l405|p38")],
 
-    // LEXUS (označení s číslem, aby zkratky nesedly na běžná slova)
-    "IS": [modelNum("is\\s?\\d{3}")],
-    "ES": [modelNum("es\\s?\\d{3}")],
-    "GS": [modelNum("gs\\s?\\d{3}")],
-    "LS": [modelNum("ls\\s?\\d{3}")],
-    "NX": [modelNum("nx\\s?\\d{3}")],
-    "RX": [modelNum("rx\\s?\\d{3}")],
-    "UX": [modelNum("ux\\s?\\d{3}")],
-    "CT": [modelNum("ct\\s?\\d{3}")],
-    "LC": [modelNum("lc\\s?\\d{3}")],
+    ...lexusCodes,
 
     // PORSCHE (987 a 981 sdílí Boxster i Cayman – nepřiřazuji)
     "911": ["911", "carrera", "targa", "gt3", "gt2", modelCode("99[1-7]|964|993")],
@@ -962,7 +1010,7 @@ const MODEL_ALIASES = {
     "120": [modelNum("120l?"), "garde"],
     "190": [modelNum("190[de]?(?:\\s?e)?"), modelCode("w201")],
     "Beetle": ["beetle", "brouk"],
-    "LT": [modelCode("lt\\s?(?:28|35|46)")],
+    "LT": [modelCode("(?:vw|volkswagen)[ -]+lt"), modelCode("lt\\s?(?:28|35|46)")],
     "Q4": ["q4(?![\\p{L}\\p{N}])", "q4\\s?e-?tron"],
     "Řada 2": [bmwSeries(2), modelCode("2[1-4]\\d\\s?(?:d|i|xd|ci|tds)"), modelCode("f2[23]|f4[56]|g42|m2")],
     "Řada 4": [bmwSeries(4), modelCode("4[1-4]\\d\\s?(?:d|i|xd|ci)"), modelCode("f3[236]|g2[23]|m4")],
@@ -981,8 +1029,8 @@ const MODEL_ALIASES = {
     "GLB": ["glb(?![\\p{L}\\p{N}])", modelCode("x247")],
     "CLK": ["clk(?![\\p{L}\\p{N}])", modelCode("w20[89]|c209")],
     "Třída R": ["trida\\s?r(?![\\p{L}])", "r-?class", modelNum("r\\s?\\d{3}"), modelCode("w251|v251")],
-    "SL": ["sl-?class", modelNum("sl\\s?\\d{3}"), modelCode("r129|r230|r231")],
-    "CL": ["cl-?class", modelNum("cl\\s?\\d{3}"), modelCode("c215|c216")],
+    "SL": [mercedesCode("sl"), "sl-?class", modelNum("sl\\s?\\d{3}"), modelCode("r129|r230|r231")],
+    "CL": [mercedesCode("cl"), "cl-?class", modelNum("cl\\s?\\d{3}"), modelCode("c215|c216")],
     "Ka": ["ka(?![\\p{L}\\p{N}]|\\+)"],
     "H-1": ["h[\\s-]?1(?![\\p{L}\\p{N}])", "starex"],
     "Honda e": ["honda\\s?e(?![\\p{L}\\p{N}])"],

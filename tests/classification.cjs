@@ -5,6 +5,15 @@ const { load, listing } = require("./helpers.cjs");
 const car = load("auto.bazos.cz");
 const moto = load("motorky.bazos.cz");
 const cases = [
+    [moto, "Plexi Honda CB500", "part"],
+    [moto, "Yamaha 2021 + plexi", "vehicle"],
+    [moto, "Výfuk Honda CBR", "part"],
+    [moto, "Prodám kompletní pravou stupačku", "part"],
+    [moto, "Originál kufry Yamaha", "part"],
+    [car, "Různé díly BMW", "part"],
+    [car, "Škoda 120 + náhradní díly 1982", "vehicle"],
+    [moto, "Honda 2020, včetně kufrů a výfuku", "vehicle"],
+    [moto, "Koupím kufry Yamaha", "wanted"],
     [car, "Octavia 2.0 TDI, tažné, 2019", "vehicle"],
     [car, "Škoda Octavia 2018, 110 kW, automatická převodovka", "vehicle"],
     [car, "Škoda Octavia III 2018", "vehicle"],
@@ -31,7 +40,7 @@ for (const [app, title, kind] of cases) {
     assert.equal(stats.classification.kind, kind, title);
     assert.ok(stats.classification.reason, title);
 }
-assert.equal(car.evaluateSingleAd(listing(cases[0][1]), { hideParts: true, fuel: "diesel" }, [], []), true);
+assert.equal(car.evaluateSingleAd(listing("Octavia 2.0 TDI, tažné, 2019"), { hideParts: true, fuel: "diesel" }, [], []), true);
 assert.equal(car.evaluateSingleAd(listing("Octavia", "Koupím vůz od roku 2018"), { hideParts: true }, [], []), false);
 assert.equal(moto.evaluateSingleAd(listing("Prodám motorku", "Přidám náhradní díly"), { hideParts: true }, [], []), true);
 
@@ -39,9 +48,9 @@ for (const app of [car, moto]) {
     const title = "Díly na TDI";
     const ad = listing(title);
     app.document.querySelectorAll = () => [ad];
-    app.getFormFilters = () => ({ hideParts: true });
+    app.getFormFilters = () => ({ hideParts: true, powerMin: 80 });
     assert.equal(app.nextAdNeedingDetails(), null);
-    app.getFormFilters = () => ({ hideParts: false });
+    app.getFormFilters = () => ({ hideParts: false, powerMin: 80 });
     const job = app.nextAdNeedingDetails();
     assert.equal(job?.ad, ad);
     const detail = app.analyzeAdText(title + " číslo dílu 123", title);
