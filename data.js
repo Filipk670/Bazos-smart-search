@@ -530,28 +530,27 @@ const MOTO_CCM = {
 const FUEL_PATTERNS = {
     diesel: {
         label: "Nafta",
-        regex: /(?<!\p{L})(naft[aouyě]|naftov[aéý]|diesel|dieslov[aéý]|tdi|sdi|hdi|ehdi|bluehdi|dci|cdti|tdci|jtd|jtdm|multijet|crdi|d4d|d-4d|di-d|did|cdi|bluetec|td|tds|crd|d3|d4|d5|2\.0d|3\.0d|1\.9d|1\.7d|\d[.,]\d\s?d|(?<![\p{N}.,])[1-7]\d{2}d)(?![\p{L}\p{N}])/iu
+        regex: /(?<!\p{L})(naft[aouye]|naftov[aey]|diesel|dies(?:e)?lov[aey]|tdi|sdi|hdi|ehdi|bluehdi|dci|cdti|tdci|jtd|jtdm|multijet|crdi|d4d|d-4d|di-d|did|cdi|bluetec|td|tds|crd|d3|d4|d5|2\.0d|3\.0d|1\.9d|1\.7d|\d[.,]\d\s?d|(?<![\p{N}.,])[1-7]\d{2}d)(?![\p{L}\p{N}])/iu
     },
     petrol: {
         label: "Benzín",
-        regex: /(?<!\p{L})(benz[ií]n\p{L}*|benzinov[aéý]|tsi|tfsi|fsi|mpi|htp|vti|puretech|tce|ecoboost|gdi|tgdi|t-gdi|vtec|i-vtec|vvti|vvt-i|skyactiv-g|skyactiv-x|16v|8v|1\.2i|1\.4i|1\.6i|1\.8i|2\.0i|1\.8t|\d[.,]\d\s?[it]|(?<![\p{N}.,])[1-7]\d{2}i)(?![\p{L}\p{N}])/iu
+        regex: /(?<!\p{L})(benz[ií]n\p{L}*|benzinov[aéý]|tsi|tfsi|fsi|mpi|htp|vti|puretech|tce|ecoboost|gdi|tgdi|t-gdi|vtec|i-vtec|vvti|vvt-i|skyactiv-g|skyactiv-x|1\.2i|1\.4i|1\.6i|1\.8i|2\.0i|1\.8t|\d[.,]\d\s?[it]|(?<![\p{N}.,])[1-7]\d{2}i)(?![\p{L}\p{N}])/iu
     },
-    lpg: {
-        label: "LPG/CNG",
-        regex: /(?<!\p{L})(lpg|cng|plyn|autoplyn)(?![\p{L}\p{N}])/iu
-    },
-    hybrid: {
-        label: "Hybrid",
-        regex: /(?<!\p{L})(hybrid|hybridn[ií]|phev|mhev)(?![\p{L}\p{N}])/iu
-    },
+    gas: { label: "Plyn", regex: /\bplyn\b/i },
+    lpg: { label: "LPG", regex: /\b(?:lpg|autoplyn)\b/i },
+    cng: { label: "CNG", regex: /\bcng\b/i },
+    hybrid: { label: "Hybrid", regex: /\bhybrid(?:ni)?\b/i },
+    hev: { label: "HEV", regex: /\b(?:hev|full[ -]?hybrid)\b/i },
+    phev: { label: "PHEV", regex: /\b(?:phev|plug[ -]?in[ -]?hybrid)\b/i },
+    mhev: { label: "MHEV", regex: /\b(?:mhev|mild[ -]?hybrid)\b/i },
     ev: {
         label: "Elektro",
-        regex: /(?<!\p{L})(elektro|elektromobil\p{L}*|bev|e-tron|enyaq|id\.3|id\.4|id\.5|kona\s?(?:ev|electric))(?![\p{L}\p{N}])/iu
+        regex: /(?<!\p{L})(elektro|elektromobil\p{L}*|bev|ev|e-tron|enyaq|id\.3|id\.4|id\.5|kona\s?(?:ev|electric))(?![\p{L}\p{N}])/iu
     }
 };
 
 // Modely, které se u žádné verze neprodávají se spalovacím motorem ani jako hybrid.
-// U nich je palivo vždy Elektro (i když popis zmiňuje něco jiného, např. "16V" u baterie).
+// Model hledáme jen v textu o nabízeném vozidle.
 // Záměrně bez modelů s hybridní nebo spalovací verzí (Kona, Niro, Ioniq, MG ZS, Seal U, Mazda MX-30 ...).
 const ELECTRIC_ONLY_REGEX = /(?<![\p{L}\p{N}])(tesla|model\s?3(?![\p{L}\p{N}])|model\s[sxy](?![\p{L}\p{N}])|enyaq|elroq|epiq|id[\s.]?(?:3|4|5|7|buzz)|e-?tron|ev\s?6|e-?soul|ioniq\s?[56]|atto\s?[23]|dolphin|seal(?!\s?(?:u|5|6)(?![\p{L}\p{N}]))|sealion\s?7|leaf|ariya|zoe|bz4x|solterra|ex30|ex90|c40|dacia\s?spring|taycan|i-?pace|eq[abces]|eqv|zs\s?ev|cyberster|cupra\s?(?:born|tavascan)|polestar\s?(?:[2-5]|7)|aceman|honda\s?e|eletre|nio\s?(?:et[57]|ec6)|zeekr\s?(?:001|007|009|7x|x)|xpeng\s?(?:g6|g9|p7)|lexus\s?rz|smart\s?#[13])(?![\p{L}\p{N}])/iu;
 

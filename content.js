@@ -177,8 +177,13 @@ function initSmartSearch() {
           <option value="">Jakékoliv</option>
           <option value="diesel">Nafta</option>
           <option value="petrol">Benzín</option>
-          <option value="lpg">LPG / CNG</option>
-          <option value="hybrid">Hybrid</option>
+          <option value="gas">LPG / CNG</option>
+          <option value="lpg">LPG</option>
+          <option value="cng">CNG</option>
+          <option value="hybrid">Hybrid (všechny)</option>
+          <option value="hev">HEV</option>
+          <option value="phev">PHEV</option>
+          <option value="mhev">MHEV</option>
           <option value="ev">Elektro</option>
         </select>
       </div>
@@ -668,7 +673,7 @@ function restoreSavedFilters() {
         populateModels(filters.brand, filters.model);
 
         if (!IS_MOTO && document.getElementById("bss-fuel")) {
-            document.getElementById("bss-fuel").value = filters.fuel || "";
+            document.getElementById("bss-fuel").value = savedFuel(filters);
         }
         if (IS_MOTO && document.getElementById("bss-ccm-min")) {
             document.getElementById("bss-ccm-min").value = filters.ccmMin || "";
@@ -705,12 +710,17 @@ function restoreSavedFilters() {
     }
 }
 
+function savedFuel(filters) {
+    // Před rozdělením filtrů znamenalo „lpg“ společnou volbu LPG / CNG.
+    return filters.fuel === "lpg" && !filters.separateFuels ? "gas" : filters.fuel || "";
+}
+
 function setupButtons() {
     const baseDomain = IS_MOTO ? "https://motorky.bazos.cz" : "https://auto.bazos.cz";
 
     document.getElementById("bss-submit").addEventListener("click", () => {
         const filters = getFormFilters();
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(filters));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...filters, separateFuels: true }));
 
         let targetPath = "/";
         let searchQuery = "";
@@ -895,6 +905,85 @@ function detectYears(normalized, title) {
     return selectYear(years);
 }
 
+const FUEL_GROUPS = { gas: ["lpg", "cng"], hybrid: ["hev", "phev", "mhev"] };
+
+function matchesFuel(stats, fuel, includeUnknown) {
+    const matches = key => key === fuel || FUEL_GROUPS[fuel]?.includes(key);
+    if (stats.detectedFuels.some(matches)) return true;
+    if (stats.excludedFuels.some(key => key === fuel || FUEL_GROUPS[key]?.includes(fuel))) return false;
+    return !stats.detectedFuels.length && Boolean(includeUnknown);
+}
+
+// Přednost má přesnější zdroj. Druhý může doplnit např. LPG k benzínu,
+// nikoli přidat naftu k benzínu nebo spalovací motor k čistému elektromobilu.
+function combineFuels(primary, secondary) {
+    const excludedFuels = [...new Set([...primary.excludedFuels, ...secondary.excludedFuels])];
+    const fuels = new Set();
+    for (const key of [...primary.detectedFuels, ...secondary.detectedFuels]) {
+        if (excludedFuels.some(no => no === key || FUEL_GROUPS[no]?.includes(key))) continue;
+        if (fuels.has("ev") || (key === "ev" && fuels.size)) continue;
+        if (key === "diesel" && (fuels.has("petrol") || fuels.has("gas") || fuels.has("lpg") || fuels.has("cng"))) continue;
+        if (fuels.has("diesel") && ["petrol", "gas", "lpg", "cng"].includes(key)) continue;
+        if (Object.values(FUEL_GROUPS).some(group => group.includes(key) && group.some(k => fuels.has(k)))) continue;
+        fuels.add(key);
+    }
+    for (const [generic, specific] of Object.entries(FUEL_GROUPS)) {
+        if (specific.some(key => fuels.has(key))) fuels.delete(generic);
+    }
+    return { detectedFuels: [...fuels], excludedFuels };
+}
+
+// Vzory připravíme jednou pro všechny inzeráty. Delší shoda má přednost
+// před svou částí (např. „plug-in hybrid“ před „hybrid“).
+const FUEL_SCANNERS = [...Object.entries(FUEL_PATTERNS), ["ev", { regex: ELECTRIC_ONLY_REGEX }]]
+    .map(([key, { regex }]) => [key, new RegExp(regex.source, regex.flags + "g")]);
+
+function readFuelText(text, explicit, ordinary) {
+    const negated = /\b(?:neni|nejde o|nejedna se o|ne|nikoliv?|bez|zadny|zadna|nechci)(?: to)?(?: zadny)?(?: \d[.,]\d)?\s*$/;
+    for (const sentence of text.split(/[;!?\n]|\.(?=\s|$)/)) {
+        // „Vyměním Octavii za …“ zachová nabízené auto i jeho motor.
+        const offer = sentence.replace(/\b(?:vymenim|vymen[ayu]|vymenit|vymenil bych|vymenou)\b(.*?)\bza\b.*$/, "$1");
+        for (const clause of offer.split(/,(?!\d)/)) {
+            const target = /\bpalivo\b/.test(clause) ? explicit : ordinary;
+            const hits = [];
+            for (const [key, regex] of FUEL_SCANNERS) {
+                for (const match of clause.matchAll(regex)) {
+                    hits.push({ key, start: match.index, end: match.index + match[0].length });
+                }
+            }
+            hits.sort((a, b) => a.start - b.start || b.end - a.end);
+            let previousEnd = 0;
+            let negative = false;
+            for (const { key, start, end } of hits) {
+                if (start < previousEnd) continue;
+                const before = clause.slice(previousEnd, start);
+                negative = negated.test(before) || (negative && /^\s*(?:ani|a|\/)\s*$/.test(before))
+                    || /^\s+nechci\b/.test(clause.slice(end));
+                const list = negative ? target.excludedFuels : target.detectedFuels;
+                list.push(key);
+                previousEnd = end;
+            }
+        }
+    }
+}
+
+function detectFuels(normalized, title) {
+    const empty = () => ({ detectedFuels: [], excludedFuels: [] });
+    if (IS_MOTO) return empty();
+    const explicit = empty();
+    const heading = empty();
+    const body = empty();
+    readFuelText(title, explicit, heading);
+    readFuelText(normalized.startsWith(title) ? normalized.slice(title.length) : normalized, explicit, body);
+    for (const source of [heading, body, explicit]) {
+        // Bez dalšího důkazu nerozhodujeme mezi dvěma různými motorizacemi.
+        if (source.detectedFuels.includes("diesel") && source.detectedFuels.includes("petrol")) {
+            source.detectedFuels = source.detectedFuels.filter(key => key !== "diesel" && key !== "petrol");
+        }
+    }
+    return combineFuels(explicit, combineFuels(heading, body));
+}
+
 // Extrakce výkonu, paliva, roku výroby, nájezdu (km) a objemu (ccm) z textu inzerátu
 function analyzeAdText(text, titleText = "") {
     // Odstraníme datum vložení inzerátu, např. "[29.10. 2026]", aby nepletlo rok výroby
@@ -958,21 +1047,10 @@ function analyzeAdText(text, titleText = "") {
     }
 
     // 6. Palivo (jen auta)
-    const detectedFuels = [];
-    if (!IS_MOTO) {
-        if (ELECTRIC_ONLY_REGEX.test(cleanText)) {
-            detectedFuels.push("ev");
-        } else {
-            for (const [key, data] of Object.entries(FUEL_PATTERNS)) {
-                if (data.regex.test(cleanText)) {
-                    detectedFuels.push(key);
-                }
-            }
-        }
-    }
+    const fuels = detectFuels(normalized, normalizeText(cleanTitle));
 
     const classification = classifyAd(normalized, cleanTitle, year, mileageKm, powerKw);
-    return { powerKw, ...yearInfo, mileage, mileageKm, ccm, ccmInferred, detectedFuels, classification };
+    return { powerKw, ...yearInfo, mileage, mileageKm, ccm, ccmInferred, ...fuels, classification };
 }
 
 // Najde objem motoru podle názvu modelu v už normalizovaném textu inzerátu
@@ -1039,11 +1117,7 @@ function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
 
     // 5. Palivo (auta)
     if (matches && !IS_MOTO && filters.fuel) {
-        if (adStats.detectedFuels.length === 0) {
-            if (!filters.includeUnknown) matches = false;
-        } else if (!adStats.detectedFuels.includes(filters.fuel)) {
-            matches = false;
-        }
+        matches = matchesFuel(adStats, filters.fuel, filters.includeUnknown);
     }
 
     // 5b. Objem ccm (motorky)
@@ -1419,7 +1493,7 @@ function mergeStats(listStats, detailStats) {
         mileageKm: mileage?.min ?? null,
         ccm: pick("ccm"),
         ccmInferred: detailStats.ccm !== null ? detailStats.ccmInferred : listStats.ccmInferred,
-        detectedFuels: [...new Set([...listStats.detectedFuels, ...detailStats.detectedFuels])],
+        ...combineFuels(detailStats, listStats),
         classification: detailStats.classification.kind === "unknown"
             ? listStats.classification : detailStats.classification,
     };
