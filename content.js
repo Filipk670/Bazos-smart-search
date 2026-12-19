@@ -123,7 +123,7 @@ function hasActiveClientFilters(filters) {
         filters.powerMax ||
         filters.yearMin ||
         filters.yearMax ||
-        filters.kmMax ||
+        filters.kmMax != null ||
         filters.keywordsIn.trim() ||
         filters.keywordsOut.trim()
     );
@@ -290,7 +290,7 @@ function initSmartSearch() {
         </label>
         <label class="bss-checkbox">
           <input type="checkbox" id="bss-include-unknown">
-          Zobrazit i inzeráty, kde prodejce neuvedl v textu kW / rok / km
+          Zobrazit i inzeráty s chybějícími údaji nebo nejistým nájezdem
         </label>
       </div>
       <div class="bss-actions">
@@ -403,7 +403,12 @@ function setTypedField(id, displayValue, typedValue) {
 
 // Formát tisíců s mezerou: 100000 -> "100 000"
 function formatKm(n) {
-    return n ? String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ") : "";
+    return Number.isFinite(n) ? String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ") : "";
+}
+
+function parseKmLimit(value) {
+    const digits = value.replace(/\D/g, "");
+    return digits ? Number(digits) : null;
 }
 
 // Pole nájezdu: jen číslice (písmena se odmítnou), nabídka s předvolbami
@@ -421,7 +426,7 @@ function setupKmPicker() {
         input.value = input.value.replace(/\D/g, "");
     });
     input.addEventListener("blur", () => {
-        input.value = formatKm(parseInt(input.value.replace(/\D/g, ""), 10) || 0);
+        input.value = formatKm(parseKmLimit(input.value));
     });
     input.addEventListener("keydown", (e) => {
         if (e.key === "Escape") close();
@@ -430,7 +435,7 @@ function setupKmPicker() {
     list.querySelectorAll("li").forEach((li) => {
         li.addEventListener("mousedown", (e) => {
             e.preventDefault(); // fokus zůstane v poli, hodnota se zapíše níže
-            input.value = formatKm(parseInt(li.dataset.value, 10) || 0);
+            input.value = formatKm(parseKmLimit(li.dataset.value));
             close();
         });
     });
@@ -643,7 +648,7 @@ function getFormFilters() {
         powerMax: parseInt(document.getElementById("bss-power-max").value, 10) || null,
         yearMin: yearMin,
         yearMax: yearMax,
-        kmMax: parseInt(document.getElementById("bss-km-max").value.replace(/\D/g, ""), 10) || null,
+        kmMax: parseKmLimit(document.getElementById("bss-km-max").value),
         priceMin: priceFromTyped || sliderPriceMin > 0 ? String(priceMinNum) : "",
         priceMax: priceToTyped || sliderPriceMax < MAX_PRICE ? String(priceMaxNum) : "",
         keywordsIn: document.getElementById("bss-keywords-in").value,
@@ -790,6 +795,50 @@ function isHiddenByType(stats, filters) {
     return filters.hideParts && (kind === "part" || kind === "wanted");
 }
 
+// Kontext vztahujeme vždy k jednomu číslu. Cena nebo servis u sousedního
+// údaje tak nevyřadí skutečný stav tachometru.
+function detectMileage(normalized) {
+    const text = normalized.replace(/\s+/g, " ").replace(/\bcca\./g, "cca");
+    // Číslo (včetně maskovaných míst), násobek tisíce a jednotka km.
+    const pattern = /(?<![a-z0-9])(\d[\dx]{0,2}[ .,][\dx]{3}|\d[\dx]{0,6})(?![\dx])(?:\s*(tisic(?:u|e)?|tis\.?|t(?=\s*km)|k(?![a-z])))?(?:\s*(km|kilometr[a-z]*))?(?![a-z0-9])/g;
+    const odometer = /\b(?:stav (?:tachometru|km|kilometru)|tachometr|na (?:budiku|tachometru|tachu))\b/;
+    const label = /\b(?:najet[oaey]|najezd(?:em)?|ujeto)\b/;
+    const unrelated = /\b(?:rozvod\w*|servis(?!ni knizka)\w*|olej\w*|interval\w*|dojezd\w*|zaruk\w*|garance|spotreba|vymen\w*|kazd\w*|pred|rychlost\w*|cena|cenovka|za rok|rocne)\b/;
+    let best = null;
+    let previousEnd = 0;
+    for (const match of text.matchAll(pattern)) {
+        const [raw, number, scale, unit] = match;
+        const end = match.index + raw.length;
+        const before = text.slice(Math.max(previousEnd, match.index - 65), match.index)
+            .split(/[,;!?]|\.(?= )/).pop().trim();
+        const after = text.slice(end, end + 35).trimStart();
+        if (/^(?:\/\s*h|h\b|[,.]\s*-|kc\b|czk\b|eur\b|€|kw\b|ccm\b|cm3\b|koni\b)/.test(after)) continue;
+        if (/\b(?:l|litru?)\s*\/$/.test(before)) continue;
+
+        // V „Octavia 3 najeto 850 km“ patří popisek až k následujícímu číslu.
+        const onDial = odometer.test(before) || (unit && /^na (?:budiku|tachometru|tachu)\b/.test(after));
+        const explicit = label.test(before) || (unit && /^najeto\b/.test(after));
+        if (!unit && !onDial && !explicit) continue;
+        previousEnd = end;
+        if (!onDial && unrelated.test(before)) continue;
+        if (!onDial && /\bmotor(?:u|em)?\b(?!\s+\d[.,]\d)/.test(before)) continue;
+        if (!onDial && /^(?:po|od) (?:vymen\w*|servisu|opravy)\b/.test(after)) continue;
+
+        const digits = number.replace(/[ .,]/g, "");
+        if (scale && digits.length > 3) continue;
+        if (!unit && !scale && isPlausibleYear(Number(digits))) continue;
+        const multiplier = scale ? 1000 : 1;
+        const min = Number(digits.replace(/x/g, "0")) * multiplier;
+        const max = Number(digits.replace(/x/g, "9")) * multiplier;
+        const approximate = min !== max || /\b(?:cca|asi|zhruba|priblizne)\b|[~≈]/.test(before);
+        const priority = onDial ? 3 : explicit ? 2 : 1;
+        if (!best || priority > best.priority || (priority === best.priority && best.approximate && !approximate)) {
+            best = { min, max, approximate, priority };
+        }
+    }
+    return best;
+}
+
 // Extrakce výkonu, paliva, roku výroby, nájezdu (km) a objemu (ccm) z textu inzerátu
 function analyzeAdText(text, titleText = "") {
     // Odstraníme datum vložení inzerátu, např. "[29.10. 2026]", aby nepletlo rok výroby
@@ -800,7 +849,6 @@ function analyzeAdText(text, titleText = "") {
 
     let powerKw = null;
     let year = null;
-    let mileageKm = null;
     let ccm = null;
     let ccmInferred = false;
     let match;
@@ -861,42 +909,8 @@ function analyzeAdText(text, titleText = "") {
     }
 
     // 4. Nájezd v km
-    const kmText = cleanText.replace(/(?<!\d)\d{1,2}\s*[\/.]\s*(?:19|20)\d{2}(?!\d)/g, " ");
-    const tisKmMatch = kmText.match(/(?<!\d)(\d{1,3})\s*(?:tis\.?|t)\s*(?:km(?!\/|h(?!\p{L}))|kilometr\p{L}*)/iu);
-    const fullKmMatch = kmText.match(/(?<!\d)(\d{1,3})[\s.,]*(\d{3}|xxx)\s*(?:km(?!\/|h(?!\p{L}))|kilometr\p{L}*)/iu);
-    const xxxOnlyMatch = kmText.match(/(?<!\d)(\d{2,3})\s*xxx\b/iu);
-    const simpleKmMatch = kmText.match(/(?<!\d)(\d{4,6})\s*(?:km(?!\/|h(?!\p{L}))|kilometr\p{L}*)/iu);
-    // "stav kilometrů 4620", "Nájezd 396xxx", "najeto 180 tis" – číslo (nebo xxx/tis) za klíčovým slovem i bez "km"
-    const textKmMatches = [
-        ...kmText.matchAll(
-            /(?:stav\s+tachometru|stav\s+km|najet[oa]|n[áa]jezd\p{L}*)\s*:?\s*(\d{1,3}(?:[\s.,]*(?:\d{3}|xxx))+|\d{1,3}\s*tis\.?|\d{4,6})(?![\d])/giu
-        ),
-    ];
-
-    if (tisKmMatch) {
-        mileageKm = parseInt(tisKmMatch[1], 10) * 1000;
-    } else if (fullKmMatch) {
-        const thousands = parseInt(fullKmMatch[1], 10);
-        const hundreds = fullKmMatch[2].toLowerCase() === "xxx" ? 0 : parseInt(fullKmMatch[2], 10);
-        mileageKm = thousands * 1000 + hundreds;
-    } else if (xxxOnlyMatch) {
-        // Zápis "396xxx" nebo "240 xxx" (i když prodejce zapomněl napsat "km")
-        mileageKm = parseInt(xxxOnlyMatch[1], 10) * 1000;
-    } else if (simpleKmMatch) {
-        mileageKm = parseInt(simpleKmMatch[1], 10);
-    } else {
-        for (const m of textKmMatches) {
-            const raw = m[1].toLowerCase().trim();
-            if (/^\d{4}$/.test(raw) && isPlausibleYear(parseInt(raw, 10))) continue; // není to rok
-            if (raw.includes("tis")) {
-                mileageKm = parseInt(raw, 10) * 1000;
-            } else {
-                const cleaned = raw.replace(/xxx/g, "000").replace(/[\s.,]/g, "");
-                mileageKm = parseInt(cleaned, 10);
-            }
-            break;
-        }
-    }
+    const mileage = detectMileage(normalized);
+    const mileageKm = mileage?.min ?? null;
 
     // 5. Objem v ccm (jen motorky)
     if (IS_MOTO) {
@@ -930,7 +944,7 @@ function analyzeAdText(text, titleText = "") {
     }
 
     const classification = classifyAd(normalized, cleanTitle, year, mileageKm, powerKw);
-    return { powerKw, year, mileageKm, ccm, ccmInferred, detectedFuels, classification };
+    return { powerKw, year, mileage, mileageKm, ccm, ccmInferred, detectedFuels, classification };
 }
 
 // Najde objem motoru podle názvu modelu v už normalizovaném textu inzerátu
@@ -989,12 +1003,10 @@ function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
     }
 
     // 4. Nájezd (km)
-    if (matches && filters.kmMax) {
-        if (adStats.mileageKm === null) {
-            if (!filters.includeUnknown) matches = false;
-        } else if (adStats.mileageKm > filters.kmMax) {
-            matches = false;
-        }
+    if (matches && filters.kmMax != null) {
+        const range = adStats.mileage;
+        if (range && range.min > filters.kmMax) matches = false;
+        else if (!range || range.max > filters.kmMax) matches = Boolean(filters.includeUnknown);
     }
 
     // 5. Palivo (auta)
@@ -1240,7 +1252,11 @@ function buildBadges(stats, vin = null) {
         );
     }
     stats.detectedFuels.forEach((key) => add("bss-tag-fuel", `⛽ ${FUEL_PATTERNS[key].label}`));
-    if (stats.mileageKm !== null) add("bss-tag-km", `🛣️ ${stats.mileageKm.toLocaleString("cs-CZ")} km`);
+    if (stats.mileage) {
+        const { min, max, approximate } = stats.mileage;
+        const value = min === max ? formatKm(min) : `${formatKm(min)}–${formatKm(max)}`;
+        add("bss-tag-km", `🛣️ ${approximate ? "≈ " : ""}${value} km`);
+    }
 
     const hasAnyParam =
         stats.powerKw !== null || stats.year !== null || stats.mileageKm !== null || stats.ccm !== null || stats.detectedFuels.length > 0;
@@ -1358,11 +1374,14 @@ async function fetchDetailText(url) {
 
 // Hodnoty z detailu mají přednost; když chybí, použije se výpis
 function mergeStats(listStats, detailStats) {
+    const mileage = (listStats.mileage?.priority ?? 0) > (detailStats.mileage?.priority ?? 0)
+        ? listStats.mileage : detailStats.mileage;
     const pick = (key) => (detailStats[key] !== null ? detailStats[key] : listStats[key]);
     return {
         powerKw: pick("powerKw"),
         year: pick("year"),
-        mileageKm: pick("mileageKm"),
+        mileage,
+        mileageKm: mileage?.min ?? null,
         ccm: pick("ccm"),
         ccmInferred: detailStats.ccm !== null ? detailStats.ccmInferred : listStats.ccmInferred,
         detectedFuels: [...new Set([...listStats.detectedFuels, ...detailStats.detectedFuels])],
