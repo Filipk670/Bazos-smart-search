@@ -751,6 +751,45 @@ function setupButtons() {
     });
 }
 
+function classifyAd(normalized, titleText, year, mileageKm, powerKw) {
+    const text = normalized.replace(/\s+/g, " ").trim();
+    const title = normalizeText(titleText).replace(/\s+/g, " ").trim();
+    const description = text.startsWith(title) ? text.slice(title.length).trim() : text;
+    if (WANTED_REGEX.test(title) || WANTED_REGEX.test(description.split(/[,.!]/, 1)[0])) {
+        return { kind: "wanted", reason: "poptávka nebo výkup" };
+    }
+    if (PART_SALE_REGEX.test(text)) {
+        return { kind: "part", reason: "prodej dílů nebo číslo dílu" };
+    }
+
+    // Příslušenství přiložené k vozidlu není předmětem nabídky.
+    const subject = title.split(/\b(?:pridam|pridavam|prilozim|vcetne|k tomu)\b/)[0].trim();
+    if (/^(?:nahradni dily|dily|nd|sada pneumatik)\b/.test(subject)) {
+        return { kind: "part", reason: "nabídka dílů v nadpisu" };
+    }
+    const part = PART_TITLE_REGEX.exec(subject);
+    if (part) {
+        const after = subject.slice(part.index + part[0].length);
+        const before = subject.slice(0, part.index);
+        const forModel = /^(?: zarizeni)? (?:na|pro|z|do) \w/.test(after);
+        const offered = /^prodam (?:nahradni |originalni |zimni |letni |alu )?$/.test(before)
+            || /^prodam (?:sadu|kola|disky)\b/.test(subject);
+        if (forModel || offered || PART_SET_REGEX.test(subject) || PART_CONTEXT_REGEX.test(text)) {
+            return { kind: "part", reason: "díl s údajem o prodeji nebo kompatibilitě" };
+        }
+    }
+    if (year !== null || mileageKm !== null || powerKw !== null ||
+        /\bprodam (?:auto|vuz|motorku|motocykl)\b/.test(text)) {
+        return { kind: "vehicle", reason: "údaje vozidla nebo nabídka celého vozidla" };
+    }
+    return { kind: "unknown", reason: "nedostatek údajů" };
+}
+
+function isHiddenByType(stats, filters) {
+    const kind = stats.classification.kind;
+    return filters.hideParts && (kind === "part" || kind === "wanted");
+}
+
 // Extrakce výkonu, paliva, roku výroby, nájezdu (km) a objemu (ccm) z textu inzerátu
 function analyzeAdText(text, titleText = "") {
     // Odstraníme datum vložení inzerátu, např. "[29.10. 2026]", aby nepletlo rok výroby
@@ -890,12 +929,8 @@ function analyzeAdText(text, titleText = "") {
         }
     }
 
-    // Náhradní díly a pneumatiky: palivo se neurčuje (popis často vyjmenovává kompatibilní modely, např. Tesla nebo Enyaq)
-    if (PART_TITLE_REGEX.test(cleanTitle) || SPARE_PARTS_REGEX.test(cleanText)) {
-        detectedFuels.length = 0;
-    }
-
-    return { powerKw, year, mileageKm, ccm, ccmInferred, detectedFuels };
+    const classification = classifyAd(normalized, cleanTitle, year, mileageKm, powerKw);
+    return { powerKw, year, mileageKm, ccm, ccmInferred, detectedFuels, classification };
 }
 
 // Najde objem motoru podle názvu modelu v už normalizovaném textu inzerátu
@@ -917,14 +952,14 @@ function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
     const rawText = `${titleEl ? titleEl.textContent : ""} ${descEl ? descEl.textContent : ""}`;
     const normalizedText = normalizeText(rawText);
 
-    const adStats = ad._bssStats || analyzeAdText(rawText, titleEl ? titleEl.textContent : "");
+    const adStats = ad._bssStats ??= analyzeAdText(rawText, titleEl ? titleEl.textContent : "");
     const vin = ad._bssVin !== undefined ? ad._bssVin : findVinInText(rawText);
     renderBadges(ad, adStats, vin);
 
     let matches = true;
 
     // 0. Skrytí náhradních dílů a výkupů
-    if (filters.hideParts && (PART_TITLE_REGEX.test(titleEl ? titleEl.textContent : "") || SPARE_PARTS_REGEX.test(rawText))) {
+    if (isHiddenByType(adStats, filters)) {
         matches = false;
     }
 
@@ -1331,6 +1366,8 @@ function mergeStats(listStats, detailStats) {
         ccm: pick("ccm"),
         ccmInferred: detailStats.ccm !== null ? detailStats.ccmInferred : listStats.ccmInferred,
         detectedFuels: [...new Set([...listStats.detectedFuels, ...detailStats.detectedFuels])],
+        classification: detailStats.classification.kind === "unknown"
+            ? listStats.classification : detailStats.classification,
     };
 }
 
@@ -1346,16 +1383,17 @@ function nextAdNeedingDetails() {
         const titleText = titleEl ? titleEl.textContent : "";
         const listText = `${titleText} ${descEl ? descEl.textContent : ""}`;
 
+        const listStats = ad._bssStats ??= analyzeAdText(listText, titleText);
+        // Po vypnutí skrývání musí jít přeskočený detail znovu zařadit.
+        if (isHiddenByType(listStats, filters)) continue;
         const skip =
             !link ||
-            (filters.hideParts && (PART_TITLE_REGEX.test(titleText) || SPARE_PARTS_REGEX.test(listText))) ||
             (filters.model && !modelMatches(normalizeText(listText), filters.model));
         if (skip) {
             ad.dataset.bssDetail = "1";
             continue;
         }
 
-        const listStats = analyzeAdText(listText, titleText);
         if (!needsDetailData(listStats)) {
             ad.dataset.bssDetail = "1";
             continue;

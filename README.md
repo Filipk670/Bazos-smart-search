@@ -35,6 +35,10 @@ Jelikož rozšíření zatím není v oficiálním obchodu Chrome Web Store, ins
 *   CSS3
 *   Bez externích závislostí a frameworků (čistý a rychlý chod).
 
+## Testy
+
+Z kořenové složky projektu spusťte `node tests/classification.cjs`. Testy vyžadují Node.js a fungují bez připojení k Bazoši i bez instalace balíčků.
+
 ## 📄 Licence
 
 Tento projekt je licencován pod **MIT License**
