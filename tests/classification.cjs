@@ -39,9 +39,9 @@ for (const app of [car, moto]) {
     const title = "Díly na TDI";
     const ad = listing(title);
     app.document.querySelectorAll = () => [ad];
-    app.getFormFilters = () => ({ hideParts: true });
+    app.getFormFilters = () => ({ hideParts: true, powerMin: 80 });
     assert.equal(app.nextAdNeedingDetails(), null);
-    app.getFormFilters = () => ({ hideParts: false });
+    app.getFormFilters = () => ({ hideParts: false, powerMin: 80 });
     const job = app.nextAdNeedingDetails();
     assert.equal(job?.ad, ad);
     const detail = app.analyzeAdText(title + " číslo dílu 123", title);

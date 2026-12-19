@@ -32,7 +32,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Text viditelného obsahu bez <script>, <style>, <noscript> a <template> (jinak by se do textu dostala čísla z kódu stránky)
 function visibleTextOf(el) {
     const clone = el.cloneNode(true);
-    clone.querySelectorAll("script, style, noscript, template").forEach((node) => node.remove());
+    clone.querySelectorAll("script, style, noscript, template, nav, form, [hidden], .velikost, .ztop, .paction, .teldetail, .listadvlevo, .listadvpravo, .inzeraty, .inzeratycena, .bss-ad-badges").forEach(node => node.remove());
+    clone.querySelectorAll("br").forEach(node => node.replaceWith(" "));
+    clone.querySelectorAll("p, div, li").forEach(node => node.after(" "));
     return clone.textContent.replace(/\s+/g, " ").trim();
 }
 
@@ -57,7 +59,7 @@ function normalizeText(str) {
         .replace(/[̀-ͯ]/g, "");
 }
 
-function parseKeywords(str) {
+function parseKeywords(str = "") {
     return str
         .split(",")
         .map((w) => normalizeText(w.trim()))
@@ -77,24 +79,28 @@ function offeredModelText(text) {
 }
 
 function modelMatches(normalizedText, model) {
-    return matchesOfferedModel(offeredModelText(normalizedText), model);
+    return findOfferedModel(offeredModelText(normalizedText), model) !== null;
 }
 
 // Model se hledá jako celé slovo: "A1" nesedí na "A100", ale "Mazda 3" sedí na "mazda3", "mazda-3" i "mazda 3"
-function matchesOfferedModel(normalizedText, model) {
+function findOfferedModel(normalizedText, model) {
     // Alternativní označení (E320 = Třída E, 320d = Řada 3 ...) z data.js
     const aliases = Object.hasOwn(MODEL_ALIASES, model) ? MODEL_ALIASES[model]
         : Object.hasOwn(MODEL_CONTEXT_PATTERNS, model) ? MODEL_CONTEXT_PATTERNS[model] : null;
     if (aliases) {
-        return aliases.some((src) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${src})(?!\\p{N})`, "u").test(normalizedText));
+        for (const src of aliases) {
+            const hit = new RegExp(`(?<![\\p{L}\\p{N}])(?:${src})(?!\\p{N})`, "u").exec(normalizedText);
+            if (hit) return hit[0];
+        }
+        return null;
     }
     const tokens = normalizeText(model).split(/[\s.-]+/).filter(Boolean).map(escapeRegex);
-    if (tokens.length === 0) return true;
+    if (tokens.length === 0) return "";
     const pattern = tokens.join("[\\s.-]?");
     // Čistě číselný model (např. 107, 2107) nesmí sedět na část většího čísla ("107 000 km")
     const end = /^\d+$/.test(model) ? `${MODEL_CODE_END}(?![\\p{L}\\p{N}])` : "(?![\\p{L}\\p{N}])";
     const re = new RegExp(`(?<![\\p{L}\\p{N}])${pattern}${end}`, "u");
-    return re.test(normalizedText);
+    return re.exec(normalizedText)?.[0] ?? null;
 }
 
 function isPlausibleYear(y) {
@@ -850,7 +856,7 @@ function detectMileage(normalized) {
         const approximate = min !== max || /\b(?:cca|asi|zhruba|priblizne)\b|[~≈]/.test(before);
         const priority = onDial ? 3 : explicit ? 2 : 1;
         if (!best || priority > best.priority || (priority === best.priority && best.approximate && !approximate)) {
-            best = { min, max, approximate, priority };
+            best = { min, max, approximate, priority, excerpt: raw.trim() };
         }
     }
     return best;
@@ -873,6 +879,7 @@ function selectYear(years) {
 
 function detectYears(normalized, title) {
     const years = {};
+    const excerpts = {};
     const description = normalized.startsWith(title) ? normalized.slice(title.length) : normalized;
     // Nadpis a popis zpracujeme zvlášť, aby se kontext nepřenášel přes jejich hranici.
     for (const [part, isTitle] of [[title, true], [description, false]]) {
@@ -907,9 +914,11 @@ function detectYears(normalized, title) {
                 else continue;
             }
             years[source] ??= year;
+            excerpts[source] ??= (before.slice(-32) + " " + match[0]).trim();
         }
     }
-    return selectYear(years);
+    const result = selectYear(years);
+    return { ...result, yearExcerpt: excerpts[result.yearSource] };
 }
 
 const FUEL_GROUPS = { gas: ["lpg", "cng"], hybrid: ["hev", "phev", "mhev"] };
@@ -945,7 +954,7 @@ function combineFuels(primary, secondary) {
 const FUEL_SCANNERS = [...Object.entries(FUEL_PATTERNS), ["ev", { regex: ELECTRIC_ONLY_REGEX }]]
     .map(([key, { regex }]) => [key, new RegExp(regex.source, regex.flags + "g")]);
 
-function readFuelText(text, explicit, ordinary) {
+function readFuelText(text, explicit, ordinary, excerpts) {
     const negated = /\b(?:neni|nejde o|nejedna se o|ne|nikoliv?|bez|zadny|zadna|nechci)(?: to)?(?: zadny)?(?: \d[.,]\d)?\s*$/;
     for (const sentence of text.split(/[;!?\n]|\.(?=\s|$)/)) {
         // „Vyměním Octavii za …“ zachová nabízené auto i jeho motor.
@@ -968,6 +977,7 @@ function readFuelText(text, explicit, ordinary) {
                     || /^\s+nechci\b/.test(clause.slice(end));
                 const list = negative ? target.excludedFuels : target.detectedFuels;
                 list.push(key);
+                if (!negative) excerpts[key] ??= clause.slice(start, end);
                 previousEnd = end;
             }
         }
@@ -980,15 +990,16 @@ function detectFuels(normalized, title) {
     const explicit = empty();
     const heading = empty();
     const body = empty();
-    readFuelText(title, explicit, heading);
-    readFuelText(normalized.startsWith(title) ? normalized.slice(title.length) : normalized, explicit, body);
+    const excerpts = {};
+    readFuelText(title, explicit, heading, excerpts);
+    readFuelText(normalized.startsWith(title) ? normalized.slice(title.length) : normalized, explicit, body, excerpts);
     for (const source of [heading, body, explicit]) {
         // Bez dalšího důkazu nerozhodujeme mezi dvěma různými motorizacemi.
         if (source.detectedFuels.includes("diesel") && source.detectedFuels.includes("petrol")) {
             source.detectedFuels = source.detectedFuels.filter(key => key !== "diesel" && key !== "petrol");
         }
     }
-    return combineFuels(explicit, combineFuels(heading, body));
+    return { ...combineFuels(explicit, combineFuels(heading, body)), fuelExcerpts: excerpts };
 }
 
 // PS a české „koně“ jsou metrické, HP značí mechanickou koňskou sílu.
@@ -1035,7 +1046,7 @@ function detectPower(text) {
         else if (previousRole && /^\s*[(=/]\s*$/.test(before) && power[previousRole].unit !== unit) {
             role = previousRole;
         }
-        const reading = { value, unit, kw: value * KW_PER_UNIT[unit] };
+        const reading = { value, unit, kw: value * KW_PER_UNIT[unit], excerpt: match[0] };
         power[role] = preferredPower(power[role], reading);
         previousRole = role;
     }
@@ -1052,7 +1063,7 @@ function mergePower(list, detail) {
 }
 
 // Extrakce výkonu, paliva, roku výroby, nájezdu (km) a objemu (ccm) z textu inzerátu
-function analyzeAdText(text, titleText = "") {
+function analyzeAdText(text, titleText = "", source = "listing") {
     // Odstraníme datum vložení inzerátu, např. "[29.10. 2026]", aby nepletlo rok výroby
     const stripDate = (str) => str.replace(/\[\s*\d{1,2}\.\d{1,2}\.\s*\d{4}\s*\]/g, "");
     const cleanText = stripDate(text);
@@ -1076,17 +1087,36 @@ function analyzeAdText(text, titleText = "") {
     const fuels = detectFuels(normalized, normalizeText(cleanTitle));
 
     const classification = classifyAd(normalized, cleanTitle, year, mileageKm, powerKw);
-    return { power, powerKw, ...yearInfo, mileage, mileageKm, ...volume, ...fuels, classification };
+    const { yearExcerpt, ...yearStats } = yearInfo;
+    const { fuelExcerpts, ...fuelStats } = fuels;
+    const { ccmExcerpt, ...volumeStats } = volume;
+    const evidence = { detectedFuels: {} };
+    const note = (match, confidence) => ({ source, excerpt: excerptOf(cleanText, normalized, match), confidence });
+    const reading = power.seller ?? power.stated ?? power.tp;
+    if (reading) evidence.powerKw = note(reading.excerpt, reading.unit === "kw" ? "high" : "medium");
+    if (year !== null) evidence.year = note(yearExcerpt, yearInfo.yearSource === "production" ? "high" : "medium");
+    if (mileage) evidence.mileageKm = note(mileage.excerpt, mileage.approximate ? "low" : mileage.priority > 1 ? "high" : "medium");
+    if (volume.ccm !== null) evidence.ccm = note(ccmExcerpt, volume.ccmInferred ? "low" : "high");
+    for (const fuel of fuels.detectedFuels) evidence.detectedFuels[fuel] = note(fuelExcerpts[fuel], "medium");
+    return { power, powerKw, ...yearStats, mileage, mileageKm, ...volumeStats, ...fuelStats, classification, evidence };
+}
+
+function excerptOf(text, normalized, match) {
+    const index = match ? normalized.indexOf(match) : -1;
+    if (index < 0) return match || text.slice(0, 80);
+    return text.slice(Math.max(0, index - 24), index + match.length + 24).trim();
 }
 
 // Varianta (např. CRF1000L) může určit generaci i bez roku.
-function inferCcmFromModel(normalizedText, year = null) {
+function inferCcmFromModel(normalizedText, year = null, evidence = {}) {
     const offered = offeredModelText(normalizedText);
     // Samotný rozsah „2020/2021“ generaci neurčuje. Samostatný rok z detailu ano.
     const withoutRanges = offered.replace(/\b(?:19|20)\d{2}\s*[-–/]\s*(?:19|20)\d{2}\b/g, "");
     if (year != null && offered.includes(String(year)) && !withoutRanges.includes(String(year))) year = null;
     for (const [model, spec] of Object.entries(MOTO_CCM)) {
-        if (!matchesOfferedModel(offered, model)) continue;
+        const hit = findOfferedModel(offered, model);
+        if (hit === null) continue;
+        evidence.ccmExcerpt = hit;
         if (typeof spec === "number") return spec;
 
         const variants = spec.filter(row => row.variant?.test(offered));
@@ -1104,9 +1134,9 @@ function detectCcm(text, yearInfo) {
     const offered = offeredModelText(text);
     // Údaj o objemu může být desetinný nebo s mezerou mezi tisíci a stovkami.
     const pattern = /(?<!\d)(?<!\d[.,])(\d\s\d{3}|\d{2,4})(?:[.,](\d+))?\s*(?:ccm|cm[³3]|cc)(?![a-z0-9])/g;
-    for (const [, whole, fraction] of offered.matchAll(pattern)) {
+    for (const [raw, whole, fraction] of offered.matchAll(pattern)) {
         const ccm = Number(whole.replace(/\s/g, "") + "." + (fraction ?? "0"));
-        if (ccm >= 49 && ccm <= 2500) return { ccm, ccmInferred: false };
+        if (ccm >= 49 && ccm <= 2500) return { ccm, ccmInferred: false, ccmExcerpt: raw };
     }
 
     // Datum registrace může být opožděné. Při změně generace rozhoduje modelový rok.
@@ -1115,8 +1145,9 @@ function detectCcm(text, yearInfo) {
 
 function estimateCcm(text, yearInfo) {
     const { model, production, stated, title } = yearInfo.years;
-    const ccm = inferCcmFromModel(text, model ?? production ?? stated ?? title);
-    return { ccm, ccmInferred: ccm !== null, ccmText: text };
+    const info = {};
+    const ccm = inferCcmFromModel(text, model ?? production ?? stated ?? title, info);
+    return { ccm, ccmInferred: ccm !== null, ccmText: text, ...info };
 }
 
 function mergeCcm(list, detail, yearInfo) {
@@ -1129,13 +1160,17 @@ function mergeCcm(list, detail, yearInfo) {
     return estimateCcm([detail.ccmText, list.ccmText].join("\n"), yearInfo);
 }
 
+function listingText(ad) {
+    const title = ad.querySelector(".nadpis")?.textContent ?? "";
+    const description = ad.querySelector(".popis")?.textContent ?? "";
+    return { title, rawText: `${title} ${description}` };
+}
+
 function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
-    const titleEl = ad.querySelector(".nadpis");
-    const descEl = ad.querySelector(".popis");
-    const rawText = `${titleEl ? titleEl.textContent : ""} ${descEl ? descEl.textContent : ""}`;
+    const { title, rawText } = ad._bssDetail ?? listingText(ad);
     const normalizedText = normalizeText(rawText);
 
-    const adStats = ad._bssStats ??= analyzeAdText(rawText, titleEl ? titleEl.textContent : "");
+    const adStats = ad._bssStats ??= analyzeAdText(rawText, title);
     const vin = ad._bssVin !== undefined ? ad._bssVin : findVinInText(rawText);
     renderBadges(ad, adStats, vin);
 
@@ -1147,8 +1182,16 @@ function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
     }
 
     // 1. Model – jako celé slovo (viz modelMatches)
-    if (matches && filters.model && !modelMatches(normalizedText, filters.model)) {
-        matches = false;
+    const textEvidence = (match, confidence) => ({
+        source: ad._bssDetail ? "detail" : "listing",
+        excerpt: excerptOf(rawText, normalizedText, match), confidence
+    });
+    const modelHit = filters.model ? findOfferedModel(offeredModelText(normalizedText), filters.model) : null;
+    adStats.evidence.model = modelHit ? textEvidence(modelHit, "medium") : null;
+    if (filters.model && !modelHit) matches = false;
+    adStats.evidence.keywords = Object.create(null);
+    for (const word of [...mustHaveWords, ...mustNotHaveWords]) {
+        if (normalizedText.includes(word)) adStats.evidence.keywords[word] = textEvidence(word, "high");
     }
 
     // 2. Výkon (kW)
@@ -1194,12 +1237,12 @@ function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
     }
 
     // 6. Klíčová slova MUSÍ obsahovat
-    if (matches && mustHaveWords.some((word) => !normalizedText.includes(word))) {
+    if (matches && mustHaveWords.some(word => !normalizedText.includes(word))) {
         matches = false;
     }
 
     // 7. Klíčová slova NESMÍ obsahovat
-    if (matches && mustNotHaveWords.some((word) => normalizedText.includes(word))) {
+    if (matches && mustNotHaveWords.some(word => normalizedText.includes(word))) {
         matches = false;
     }
 
@@ -1478,22 +1521,22 @@ function buildVinCheckLink(vin) {
     return link;
 }
 
+function readAdDetail(doc) {
+    const header = doc.querySelector("h1.nadpisdetail");
+    const description = doc.querySelector(".popisdetail");
+    // Chybějící blok nenahrazujeme textem celé stránky ani podobnými inzeráty.
+    if (!header || !description) return null;
+    const title = visibleTextOf(header);
+    return title ? { title, text: visibleTextOf(description) } : null;
+}
+
 function initDetailBadges() {
     if (document.querySelector(".bss-detail-badges")) return;
-
-    const h1 = document.querySelector("h1.nadpisdetail") || document.querySelector("h1");
-    if (!h1) return;
-
-    const titleText = h1.textContent || "";
-    // Text popisu hledáme v okolí nadpisu; když není jasný blok, použijeme nejbližší rodič
-    const descEl =
-        document.querySelector(".popisdetail") ||
-        document.querySelector(".popis") ||
-        h1.parentElement;
-    const descText = (descEl ? visibleTextOf(descEl) : "").slice(0, 4000);
-
-    const fullText = `${titleText} ${descText}`;
-    const stats = analyzeAdText(fullText, titleText);
+    const detail = readAdDetail(document);
+    if (!detail) return;
+    const h1 = document.querySelector("h1.nadpisdetail");
+    const fullText = `${detail.title} ${detail.text}`;
+    const stats = analyzeAdText(fullText, detail.title, "detail");
     const vin = findVinInText(fullText);
 
     const bar = buildBadges(stats, vin);
@@ -1505,15 +1548,33 @@ function initDetailBadges() {
 
 
 // ---- Doplnění údajů z detailu inzerátu ----
-// Výpis Bazoše ukazuje jen zkrácený popis, takže km, rok nebo palivo často chybí.
-// U inzerátů, kterým něco chybí, stáhneme detail (po jednom, s pauzou, s cache v sessionStorage).
-const DETAIL_CACHE_KEY = IS_MOTO ? "bss_moto_detail_cache" : "bss_car_detail_cache";
+// Starší cache obsahovala i okolní stránku a zkracovala dlouhé popisy.
+const DETAIL_CACHE_KEY = IS_MOTO ? "bss_moto_detail_cache_v2" : "bss_car_detail_cache_v2";
 const DETAIL_DELAY_MS = 1500;
 let isEnrichingDetails = false;
 
-function needsDetailData(stats) {
-    if (IS_MOTO) return stats.ccm === null || stats.year === null || stats.mileageKm === null;
-    return stats.year === null || stats.mileageKm === null || stats.detectedFuels.length === 0;
+function needsDetailData(stats, filters, normalized = "", title = "") {
+    const excluded = parseKeywords(filters.keywordsOut);
+    if (excluded.some(word => normalized.includes(word))) return false;
+    if (filters.model && !modelMatches(normalized, filters.model)) {
+        // Zkrácený výpis bez modelu ověříme. Jednoznačný nadpis jiné řady přeskočíme.
+        const brand = ACTIVE_DATA[filters.brand];
+        const heading = normalizeText(title).trim();
+        const anotherModel = brand?.models.some(model => {
+            if (model === filters.model || normalizeText(filters.model).startsWith(normalizeText(model))) return false;
+            const name = normalizeText(brand.name + " " + model);
+            return heading.startsWith(name) && !/^[a-z0-9]/.test(heading.slice(name.length));
+        });
+        return !anotherModel;
+    }
+    if ((filters.powerMin != null || filters.powerMax != null) && stats.powerKw === null) return true;
+    if ((filters.yearMin || filters.yearMax) && stats.yearSource !== "production") return true;
+    if (filters.kmMax != null && (!stats.mileage || stats.mileage.approximate)) return true;
+    if (IS_MOTO && (filters.ccmMin || filters.ccmMax) && (stats.ccm === null || stats.ccmInferred)) return true;
+    if (!IS_MOTO && filters.fuel && !stats.detectedFuels.length && !stats.excludedFuels.includes(filters.fuel)) return true;
+    if (parseKeywords(filters.keywordsIn).some(word => !normalized.includes(word))) return true;
+    // Vyloučené slovo může být až za koncem náhledu.
+    return excluded.length > 0;
 }
 
 function readDetailCache() {
@@ -1535,13 +1596,8 @@ async function fetchDetailText(url) {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
     const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-    const h1 = doc.querySelector("h1.nadpisdetail") || doc.querySelector("h1");
-    const title = h1 ? h1.textContent.trim() : "";
-    let text = doc.body ? visibleTextOf(doc.body) : "";
-    const cut = text.search(/Podobné inzeráty|Odeslat zprávu|Kontakt na prodejce/i);
-    if (cut > 0) text = text.slice(0, cut);
-
-    const value = { title, text: text.slice(0, 6000) };
+    const value = readAdDetail(doc);
+    if (!value) throw new Error("Nenalezen nadpis nebo popis detailu");
     cache[url] = value;
     const keys = Object.keys(cache);
     if (keys.length > 300) delete cache[keys[0]]; // omezíme velikost cache v sessionStorage
@@ -1558,7 +1614,7 @@ function mergeStats(listStats, detailStats) {
     const mileage = (listStats.mileage?.priority ?? 0) > (detailStats.mileage?.priority ?? 0)
         ? listStats.mileage : detailStats.mileage;
     const yearInfo = selectYear({ ...listStats.years, ...detailStats.years });
-    return {
+    const merged = {
         ...mergePower(listStats.power, detailStats.power),
         ...yearInfo,
         mileage,
@@ -1568,38 +1624,50 @@ function mergeStats(listStats, detailStats) {
         classification: detailStats.classification.kind === "unknown"
             ? listStats.classification : detailStats.classification,
     };
+    const list = listStats.evidence;
+    const detail = detailStats.evidence;
+    const evidence = { detectedFuels: {} };
+    if (merged.powerKw !== null) {
+        const role = merged.power.seller ? "seller" : merged.power.stated ? "stated" : "tp";
+        evidence.powerKw = merged.power[role] === detailStats.power[role] ? detail.powerKw : list.powerKw;
+    }
+    if (merged.year !== null) evidence.year = detailStats.yearSource === merged.yearSource ? detail.year : list.year;
+    if (mileage) evidence.mileageKm = mileage === detailStats.mileage ? detail.mileageKm : list.mileageKm;
+    for (const fuel of merged.detectedFuels) {
+        evidence.detectedFuels[fuel] = detail.detectedFuels[fuel] ?? list.detectedFuels[fuel];
+    }
+    if (merged.ccm !== null) {
+        const origin = [detailStats, listStats].find(s => s.ccm === merged.ccm && s.ccmInferred === merged.ccmInferred);
+        evidence.ccm = origin?.evidence.ccm ?? {
+            source: "combined", confidence: "low",
+            excerpt: [listStats.ccmText, detailStats.ccmText].map(text => text.slice(0, 50)).join(" … ")
+        };
+    }
+    return { ...merged, evidence };
 }
 
-// Najde další inzerát, kterému chybí údaje a který má smysl stáhnout (ostatní označí jako hotové)
+// Přeskočená nabídka může detail potřebovat po změně filtrů.
 function nextAdNeedingDetails() {
     const filters = getFormFilters();
     for (const ad of document.querySelectorAll(".inzeraty.inzeratyflex")) {
         if (ad.dataset.bssDetail === "1") continue;
-
         const link = ad.querySelector("h2.nadpis a");
-        const titleEl = ad.querySelector(".nadpis");
-        const descEl = ad.querySelector(".popis");
-        const titleText = titleEl ? titleEl.textContent : "";
-        const listText = `${titleText} ${descEl ? descEl.textContent : ""}`;
-
-        const listStats = ad._bssStats ??= analyzeAdText(listText, titleText);
-        // Po vypnutí skrývání musí jít přeskočený detail znovu zařadit.
+        if (!link) continue;
+        const { title, rawText } = listingText(ad);
+        const listStats = ad._bssStats ??= analyzeAdText(rawText, title);
         if (isHiddenByType(listStats, filters)) continue;
-        const skip =
-            !link ||
-            (filters.model && !modelMatches(normalizeText(listText), filters.model));
-        if (skip) {
-            ad.dataset.bssDetail = "1";
-            continue;
-        }
-
-        if (!needsDetailData(listStats)) {
-            ad.dataset.bssDetail = "1";
-            continue;
-        }
-        return { ad, link, listStats };
+        if (needsDetailData(listStats, filters, normalizeText(rawText), title)) return { ad, link, listStats };
     }
     return null;
+}
+
+function applyDetail({ ad, listStats }, { title, text }) {
+    const rawText = `${title} ${text}`;
+    const detailStats = analyzeAdText(rawText, title, "detail");
+    ad._bssStats = mergeStats(listStats, detailStats);
+    ad._bssDetail = { title, rawText };
+    ad._bssVin = findVinInText(rawText);
+    ad.dataset.bssDetail = "1";
 }
 
 async function enrichAdsFromDetails() {
@@ -1613,16 +1681,12 @@ async function enrichAdsFromDetails() {
             // Pokud uživatel mezitím kliknul na načítání dalších stránek, přerušíme dotahování detailů
             if (isFetchingMore) break;
 
-            const { ad, link, listStats } = job;
-            ad.dataset.bssDetail = "1";
+            const { ad, link } = job;
             if (statusEl) statusEl.textContent = "⏳ Doplňuji údaje z detailů inzerátů…";
 
             try {
                 const detail = await fetchDetailText(link.href);
-                const fullDetailText = `${detail.title} ${detail.text}`;
-                const detailStats = analyzeAdText(fullDetailText, detail.title);
-                ad._bssStats = mergeStats(listStats, detailStats);
-                ad._bssVin = findVinInText(fullDetailText);
+                applyDetail(job, detail);
 
                 const filters = getFormFilters();
                 evaluateSingleAd(ad, filters, parseKeywords(filters.keywordsIn), parseKeywords(filters.keywordsOut));
