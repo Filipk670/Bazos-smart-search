@@ -15,6 +15,14 @@ Chytré filtrování pro český Bazoš (`auto.bazos.cz` a `motorky.bazos.cz`). 
 *   **Kontrola VIN:** Pokud prodejce uvede v textu VIN kód, addon vygeneruje tlačítko pro rychlé ověření historie vozidla přes Autokuk.cz.
 *   **Čistý design:** Možnost jedním kliknutím skrýt levé menu kategorií a původní Bazoš vyhledávání pro maximální přehlednost.
 
+## Klíčová slova
+
+Výrazy oddělujte čárkou. Hledání rozlišuje celá slova, ignoruje velikost písmen i diakritiku a zohledňuje běžné zápory. Například `bez ABS` nesplní požadavek `ABS`. Pokud chcete vyřadit inzeráty bez technického průkazu, do pole **Nesmí obsahovat** napište `bez TP`.
+
+- **Všechny** vyžaduje každý zadaný výraz. Při volbě **Alespoň jeden** stačí libovolný z nich. V obou režimech inzerát vyřadí kterýkoli nalezený zakázaný výraz.
+- **Hledat i synonyma** rozšíří hledání v obou polích pro tažné zařízení, automatickou převodovku, pohon 4×4 a klimatizaci. Třeba `automat` najde i DSG, zatímco samotná automatická klimatizace požadavek nesplní.
+- Uvozovky zachovají přesnou frázi i při zapnutých synonymech. Výraz `„tažné zařízení“` vyžaduje obě slova vedle sebe. Čárka uvnitř uvozovek patří do fráze.
+
 ## 🛠️ Instalace (Chrome, Brave, Edge)
 
 Jelikož rozšíření zatím není v oficiálním obchodu Chrome Web Store, instaluje se v režimu pro vývojáře:
@@ -48,6 +56,7 @@ node tests/power.cjs
 node tests/models.cjs
 node tests/ccm.cjs
 node tests/detail.cjs
+node tests/keywords.cjs
 ```
 
 U neúplného nájezdu jako `396xxx` se zobrazí rozsah ≈ 396 000–396 999 km. Pokud limit leží uvnitř rozsahu a část možných hodnot ho překračuje, inzerát se zobrazí jen při zapnuté volbě pro chybějící údaje a nejistý nájezd. Zápisy jako `185k` bez jednotky vyžadují souvislost s nájezdem, aby se nezaměnily s cenou.

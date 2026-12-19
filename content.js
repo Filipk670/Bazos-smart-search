@@ -59,11 +59,59 @@ function normalizeText(str) {
         .replace(/[̀-ͯ]/g, "");
 }
 
+// Čárka odděluje výrazy pouze mimo uvozovky. Uvozovky zároveň vypínají
+// rozšíření o synonyma pro konkrétní výraz.
 function parseKeywords(str = "") {
-    return str
-        .split(",")
-        .map((w) => normalizeText(w.trim()))
-        .filter(Boolean);
+    const parts = str.replace(/[„“”]/g, '"').match(/(?:"[^"]*"|[^,"])+/g) ?? [];
+    return parts.map(part => normalizeText(part.trim()).replace(/\s+/g, " "))
+        .filter(part => part && part !== '""' && part !== '" "');
+}
+
+const KEYWORD_GROUPS = [
+    ["tazne zarizeni", "tazne", "koule", "tazny hak", "taznym zarizenim", "tazneho zarizeni"],
+    ["automaticka prevodovka", "automat", "automatickou prevodovkou", "automatickou prevodovku"],
+    ["4x4", "4×4", "4 x 4", "awd", "4wd", "pohon vsech kol", "quattro", "4motion"],
+    ["klimatizace", "klimatizaci", "klima", "climatronic", "a/c"]
+];
+
+function keywordAlternatives(term) {
+    const group = KEYWORD_GROUPS.find(words => words.includes(term));
+    if (!group) return [term];
+    // Obecný dotaz zahrnuje konkrétní převodovky. Požadavek na DSG nesplní CVT.
+    if (group.includes("automat")) return [...group, "dsg", "cvt", "tiptronic", "s tronic"];
+    return group;
+}
+
+function isNegatedKeyword(text, start, end) {
+    // Omezíme dosah záporu na blízké okolí ve stejné větě.
+    const before = text.slice(Math.max(0, start - 80), start);
+    const after = text.slice(end, end + 45);
+    const denial = /\b(?:bez|nema|nemam|nemame|neni|nejsou|nebyl[aoiy]?|chybi|nikoliv?|ne|nefunkcni|zadn[eyai]|postrada)(?:\s+(?:ani|to|nikdy|vubec|zadn[eyai]|funkcni(?:ho)?|automaticke|manualni|dvouzonove))?\s*$/;
+    if (denial.test(before)) return true;
+    if (/\b(?:bez|nema|chybi)\s+\w+(?:\s+(?:ani|a|nebo)\s+\w+)*\s+(?:ani|a|nebo)\s+$/u.test(before)) return true;
+    return /^\s*[:=–-]?\s*(?:ne|nema|neni(?!\s+problem)|chybi|nefunguje|(?:je\s+)?nefunkcni|nebyl[aoiy]?|mimo provoz)\b/.test(after);
+}
+
+function findKeyword(text, term, synonyms) {
+    const quoted = /^"(.+)"$/.exec(term);
+    const phrases = quoted ? [quoted[1].trim()] : synonyms ? keywordAlternatives(term) : [term];
+    const pattern = phrases.map(phrase => phrase.split(" ").map(escapeRegex).join("\\s+")).join("|");
+    const re = new RegExp("(?<![\\p{L}\\p{N}])(?:" + pattern + ")(?![\\p{L}\\p{N}])", "gu");
+    for (const hit of text.matchAll(re)) {
+        if (!isNegatedKeyword(text, hit.index, hit.index + hit[0].length)) return hit;
+    }
+    return null;
+}
+
+function checkKeywords(text, filters, required = parseKeywords(filters.keywordsIn), excluded = parseKeywords(filters.keywordsOut)) {
+    const hits = new Map();
+    for (const term of [...required, ...excluded]) {
+        const hit = findKeyword(text, term, filters.keywordSynonyms);
+        if (hit) hits.set(term, hit);
+    }
+    const found = term => hits.has(term);
+    const satisfied = !required.length || (filters.keywordMode === "any" ? required.some(found) : required.every(found));
+    return { hits, satisfied, blocked: excluded.some(found), hasExclusions: excluded.length > 0 };
 }
 
 function escapeRegex(str) {
@@ -304,6 +352,19 @@ function initSmartSearch() {
         <label for="bss-keywords-out">Nesmí obsahovat (čárkou)</label>
         <input type="text" id="bss-keywords-out" placeholder="např. bourané, bez TP, AAA">
       </div>
+    </div>
+
+    <div class="bss-keyword-options">
+      <label for="bss-keyword-mode">Požadované výrazy</label>
+      <select id="bss-keyword-mode">
+        <option value="all">Všechny</option>
+        <option value="any">Alespoň jeden</option>
+      </select>
+      <label class="bss-checkbox" title="Tažné zařízení, automatická převodovka, 4x4 a klimatizace">
+        <input type="checkbox" id="bss-keyword-synonyms">
+        Hledat i synonyma
+      </label>
+      <span>Pro přesnou frázi použijte uvozovky.</span>
     </div>
 
     <div class="bss-footer">
@@ -677,6 +738,8 @@ function getFormFilters() {
         priceMax: priceToTyped || sliderPriceMax < MAX_PRICE ? String(priceMaxNum) : "",
         keywordsIn: document.getElementById("bss-keywords-in").value,
         keywordsOut: document.getElementById("bss-keywords-out").value,
+        keywordMode: document.getElementById("bss-keyword-mode").value === "any" ? "any" : "all",
+        keywordSynonyms: document.getElementById("bss-keyword-synonyms").checked,
         hideParts: document.getElementById("bss-hide-parts").checked,
         includeUnknown: document.getElementById("bss-include-unknown").checked
     };
@@ -720,6 +783,8 @@ function restoreSavedFilters() {
 
         document.getElementById("bss-keywords-in").value = filters.keywordsIn || "";
         document.getElementById("bss-keywords-out").value = filters.keywordsOut || "";
+        document.getElementById("bss-keyword-mode").value = filters.keywordMode === "any" ? "any" : "all";
+        document.getElementById("bss-keyword-synonyms").checked = Boolean(filters.keywordSynonyms);
         document.getElementById("bss-hide-parts").checked = filters.hideParts !== false;
         document.getElementById("bss-include-unknown").checked = Boolean(filters.includeUnknown);
 
@@ -1101,8 +1166,7 @@ function analyzeAdText(text, titleText = "", source = "listing") {
     return { power, powerKw, ...yearStats, mileage, mileageKm, ...volumeStats, ...fuelStats, classification, evidence };
 }
 
-function excerptOf(text, normalized, match) {
-    const index = match ? normalized.indexOf(match) : -1;
+function excerptOf(text, normalized, match, index = match ? normalized.indexOf(match) : -1) {
     if (index < 0) return match || text.slice(0, 80);
     return text.slice(Math.max(0, index - 24), index + match.length + 24).trim();
 }
@@ -1182,17 +1246,13 @@ function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
     }
 
     // 1. Model – jako celé slovo (viz modelMatches)
-    const textEvidence = (match, confidence) => ({
+    const textEvidence = (match, confidence, index) => ({
         source: ad._bssDetail ? "detail" : "listing",
-        excerpt: excerptOf(rawText, normalizedText, match), confidence
+        excerpt: excerptOf(rawText, normalizedText, match, index), confidence
     });
     const modelHit = filters.model ? findOfferedModel(offeredModelText(normalizedText), filters.model) : null;
     adStats.evidence.model = modelHit ? textEvidence(modelHit, "medium") : null;
     if (filters.model && !modelHit) matches = false;
-    adStats.evidence.keywords = Object.create(null);
-    for (const word of [...mustHaveWords, ...mustNotHaveWords]) {
-        if (normalizedText.includes(word)) adStats.evidence.keywords[word] = textEvidence(word, "high");
-    }
 
     // 2. Výkon (kW)
     if (matches && (filters.powerMin != null || filters.powerMax != null)) {
@@ -1236,15 +1296,13 @@ function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
         }
     }
 
-    // 6. Klíčová slova MUSÍ obsahovat
-    if (matches && mustHaveWords.some(word => !normalizedText.includes(word))) {
-        matches = false;
+    // 6. Režim všechna / alespoň jedno platí jen pro požadované výrazy.
+    const keywords = checkKeywords(normalizedText, filters, mustHaveWords, mustNotHaveWords);
+    adStats.evidence.keywords = Object.create(null);
+    for (const [term, hit] of keywords.hits) {
+        adStats.evidence.keywords[term] = textEvidence(hit[0], hit[0] === term ? "high" : "medium", hit.index);
     }
-
-    // 7. Klíčová slova NESMÍ obsahovat
-    if (matches && mustNotHaveWords.some(word => normalizedText.includes(word))) {
-        matches = false;
-    }
+    if (!keywords.satisfied || keywords.blocked) matches = false;
 
     ad.style.display = matches ? "" : "none";
     return matches;
@@ -1554,8 +1612,8 @@ const DETAIL_DELAY_MS = 1500;
 let isEnrichingDetails = false;
 
 function needsDetailData(stats, filters, normalized = "", title = "") {
-    const excluded = parseKeywords(filters.keywordsOut);
-    if (excluded.some(word => normalized.includes(word))) return false;
+    const keywords = checkKeywords(normalized, filters);
+    if (keywords.blocked) return false;
     if (filters.model && !modelMatches(normalized, filters.model)) {
         // Zkrácený výpis bez modelu ověříme. Jednoznačný nadpis jiné řady přeskočíme.
         const brand = ACTIVE_DATA[filters.brand];
@@ -1572,9 +1630,8 @@ function needsDetailData(stats, filters, normalized = "", title = "") {
     if (filters.kmMax != null && (!stats.mileage || stats.mileage.approximate)) return true;
     if (IS_MOTO && (filters.ccmMin || filters.ccmMax) && (stats.ccm === null || stats.ccmInferred)) return true;
     if (!IS_MOTO && filters.fuel && !stats.detectedFuels.length && !stats.excludedFuels.includes(filters.fuel)) return true;
-    if (parseKeywords(filters.keywordsIn).some(word => !normalized.includes(word))) return true;
     // Vyloučené slovo může být až za koncem náhledu.
-    return excluded.length > 0;
+    return !keywords.satisfied || keywords.hasExclusions;
 }
 
 function readDetailCache() {
