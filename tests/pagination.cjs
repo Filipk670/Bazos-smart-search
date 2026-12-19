@@ -62,6 +62,11 @@ async function test() {
         await retry.app.fetchUntilMatchesFound();
         assert.equal(retry.btn.disabled, false);
         assert.doesNotMatch(retry.btn.textContent, /konec|všechny/i);
+        if (bad === 429) {
+            await retry.app.fetchUntilMatchesFound();
+            assert.deepEqual(retry.calls, [second]);
+            retry.app.Date = { now: () => Date.now() + 61000 };
+        }
         await retry.app.fetchUntilMatchesFound();
         assert.deepEqual(retry.calls, [second, second]);
     }
@@ -73,6 +78,16 @@ async function test() {
     await duplicate.app.fetchUntilMatchesFound();
     assert.deepEqual(duplicate.inserted, [2]);
     assert.match(duplicate.btn.textContent, /opakují/);
+    const stale = setup([]);
+    let release;
+    stale.app.fetch = () => new Promise(resolve => { release = resolve; });
+    const pending = stale.app.fetchUntilMatchesFound();
+    await Promise.resolve();
+    await Promise.resolve();
+    stale.app.startSearch({ model: "Fabia" });
+    release({ ok: true, text: async () => page(2, null, [2]) });
+    await pending;
+    assert.deepEqual(stale.inserted, []);
     console.log("OK – potvrzení filtrů, odkazy, opakování po chybě, duplicity, cyklus a konec.");
 }
 test();

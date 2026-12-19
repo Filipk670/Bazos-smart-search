@@ -125,6 +125,9 @@ async function checkReaders() {
     assert.equal(item._bssStats.mileageKm, 120000);
     assert.equal(item.dataset.bssDetail, "1");
     assert.equal(requests, 1);
+    car.Date = { now: () => Date.now() + 16 * 60000 };
+    await car.fetchDetailText("/inzerat/1");
+    assert.equal(requests, 2);
     console.log("OK – aktivní filtry, dlouhý detail, rozpory, zdroje, štítky a cache.");
 }
 checkReaders();

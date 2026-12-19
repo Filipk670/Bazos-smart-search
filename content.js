@@ -16,7 +16,10 @@ const MAX_PAGES_PER_SCAN = 12;
 
 let paginationState = null;
 const visitedPages = new Set();
-let isFetchingMore = false;
+let activeSearch;
+let searchId = 0;
+const PAUSE_KEY = "bss_requests_paused_until";
+let pausedUntil = 0;
 let noMorePages = false;
 const seenAdUrls = new Set();
 
@@ -28,7 +31,39 @@ const BAZOS_MENU_PATHS = new Set([
     "/suzuki/", "/skoda/", "/toyota/", "/volkswagen/", "/volvo/",
 ]);
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms, signal) {
+    return new Promise(resolve => {
+        if (signal.aborted) return resolve();
+        const cancel = () => { clearTimeout(timer); resolve(); };
+        signal.addEventListener("abort", cancel, { once: true });
+        const timer = setTimeout(() => {
+            signal.removeEventListener("abort", cancel);
+            resolve();
+        }, ms);
+    });
+}
+
+function startSearch(filters) {
+    activeSearch?.controller.abort();
+    const btn = document.getElementById("bss-load-more-btn");
+    if (btn?.disabled && !noMorePages) {
+        btn.disabled = false;
+        btn.textContent = "Načíst další inzeráty";
+    }
+    activeSearch = {
+        id: ++searchId, filters: Object.freeze({ ...filters }), controller: new AbortController(),
+        queue: [], skipped: new Set(), loadingPages: false, loadingDetails: false
+    };
+    return activeSearch;
+}
+
+function pauseRequests(response) {
+    const header = response?.headers?.get("Retry-After");
+    const deadline = header && !isNaN(Number(header)) ? Date.now() + Number(header) * 1000 : Date.parse(header);
+    pausedUntil = Math.max(pausedUntil, Date.now() + 60000, deadline || 0);
+    try { sessionStorage.setItem(PAUSE_KEY, String(pausedUntil)); } catch {}
+    updateStatusText();
+}
 
 // Text viditelného obsahu bez <script>, <style>, <noscript> a <template> (jinak by se do textu dostala čísla z kódu stránky)
 function visibleTextOf(el) {
@@ -212,6 +247,7 @@ function initSmartSearch() {
 
     // Automatické dotahování se spustí jen po kliknutí na "Filtrovat inzeráty", ne při každém načtení stránky
     const shouldAutoFetch = sessionStorage.getItem(AUTOFETCH_KEY) === "1";
+    pausedUntil = Number(sessionStorage.getItem(PAUSE_KEY)) || 0;
     sessionStorage.removeItem(AUTOFETCH_KEY);
 
     document.querySelectorAll(".inzeraty.inzeratyflex h2.nadpis a").forEach((a) => {
@@ -830,12 +866,14 @@ function setupButtons() {
             processCurrentPageAds(true);
         } else {
             // Po přesměrování na novou stránku zapneme jednorázově automatické dotahování
+            activeSearch?.controller.abort();
             sessionStorage.setItem(AUTOFETCH_KEY, "1");
             window.location.href = targetUrl;
         }
     });
 
     document.getElementById("bss-reset").addEventListener("click", () => {
+        activeSearch?.controller.abort();
         localStorage.removeItem(STORAGE_KEY);
         window.location.href = `${baseDomain}/`;
     });
@@ -1228,6 +1266,13 @@ function listingText(ad) {
 }
 
 function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
+    if (ad.dataset.bssDeleted === "1") return false;
+    if (ad._bssDetail && ad._bssExpires <= Date.now()) {
+        delete ad._bssDetail;
+        delete ad._bssStats;
+        delete ad._bssVin;
+        delete ad.dataset.bssDetail;
+    }
     const { title, rawText } = ad._bssDetail ?? listingText(ad);
     const normalizedText = normalizeText(rawText);
 
@@ -1306,10 +1351,11 @@ function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
 }
 
 function processCurrentPageAds(allowAutoFetch = false) {
+    const search = startSearch(getFormFilters());
     const ads = document.querySelectorAll(".inzeraty.inzeratyflex");
     if (!ads.length) return;
 
-    const filters = getFormFilters();
+    const { filters } = search;
     const mustHaveWords = parseKeywords(filters.keywordsIn);
     const mustNotHaveWords = parseKeywords(filters.keywordsOut);
 
@@ -1322,16 +1368,15 @@ function processCurrentPageAds(allowAutoFetch = false) {
 
     updateStatusText();
 
-    enrichAdsFromDetails();
-
     if (
         allowAutoFetch &&
         hasActiveClientFilters(filters) &&
         visibleCount < AUTO_FETCH_THRESHOLD &&
-        !isFetchingMore &&
         !noMorePages
     ) {
         fetchUntilMatchesFound(AUTO_FETCH_THRESHOLD - visibleCount, 10);
+    } else {
+        enrichAdsFromDetails(search);
     }
 }
 
@@ -1343,6 +1388,10 @@ function updateStatusText() {
     });
 
     const statusEl = document.getElementById("bss-status");
+    if (statusEl && Date.now() < pausedUntil) {
+        statusEl.textContent = "Bazoš omezil požadavky. Zkuste hledání znovu po " + new Date(pausedUntil).toLocaleTimeString("cs-CZ");
+        return;
+    }
     if (statusEl) {
         statusEl.textContent = `Zobrazeno ${visibleCount} vyhovujících (z ${allAds.length} prohledaných inzerátů)`;
     }
@@ -1420,7 +1469,9 @@ function finishLoadingState(btn, { newlyMatchedCount, pagesScanned, stopReason }
 }
 
 async function fetchUntilMatchesFound(targetNewMatches = 5, maxPagesToScan = MAX_PAGES_PER_SCAN) {
-    if (isFetchingMore || noMorePages) return;
+    const search = activeSearch ?? startSearch(getFormFilters());
+    const { filters, controller: { signal } } = search;
+    if (signal.aborted || search.loadingPages || noMorePages || Date.now() < pausedUntil) return;
 
     const btn = document.getElementById("bss-load-more-btn");
     const statusEl = document.getElementById("bss-status");
@@ -1431,9 +1482,7 @@ async function fetchUntilMatchesFound(targetNewMatches = 5, maxPagesToScan = MAX
         return;
     }
 
-    isFetchingMore = true;
-
-    const filters = getFormFilters();
+    search.loadingPages = true;
     const mustHaveWords = parseKeywords(filters.keywordsIn);
     const mustNotHaveWords = parseKeywords(filters.keywordsOut);
 
@@ -1452,9 +1501,13 @@ async function fetchUntilMatchesFound(targetNewMatches = 5, maxPagesToScan = MAX
             break;
         }
         setLoadingState(btn, statusEl, number, newlyMatchedCount);
-        await sleep(REQUEST_DELAY_MS);
+        await sleep(REQUEST_DELAY_MS, signal);
+        if (signal.aborted) return;
+        if (Date.now() < pausedUntil) { stopReason = "error"; break; }
         try {
-            const response = await fetch(url);
+            const response = await fetch(url, { signal });
+            if (signal.aborted) return;
+            if (response.status === 429) pauseRequests(response);
             if (!response.ok) {
                 stopReason = "error";
                 break;
@@ -1468,7 +1521,9 @@ async function fetchUntilMatchesFound(targetNewMatches = 5, maxPagesToScan = MAX
                 stopReason = "cycle";
                 break;
             }
-            const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+            const html = await response.text();
+            if (signal.aborted) return;
+            const doc = new DOMParser().parseFromString(html, "text/html");
             const rows = [...doc.querySelectorAll(".inzeraty.inzeratyflex")].map(ad => ({
                 ad, key: adKey(ad.querySelector("h2.nadpis a"))
             }));
@@ -1505,6 +1560,7 @@ async function fetchUntilMatchesFound(targetNewMatches = 5, maxPagesToScan = MAX
                 break;
             }
         } catch (err) {
+            if (signal.aborted) return;
             console.error("Chyba při načítání stránky Bazoše:", err);
             stopReason = "error";
             break;
@@ -1512,11 +1568,12 @@ async function fetchUntilMatchesFound(targetNewMatches = 5, maxPagesToScan = MAX
     }
 
     noMorePages = stopReason === "end";
-    isFetchingMore = false;
+    search.loadingPages = false;
     updateStatusText();
     finishLoadingState(btn, { newlyMatchedCount, pagesScanned, stopReason });
 
-    enrichAdsFromDetails();
+    search.queue.length = 0;
+    enrichAdsFromDetails(search);
 }
 
 // Sestaví řadu štítků z výsledků analyzeAdText (používá se v seznamu i na detailu inzerátu)
@@ -1635,7 +1692,7 @@ function initDetailBadges() {
 // Starší cache obsahovala i okolní stránku a zkracovala dlouhé popisy.
 const DETAIL_CACHE_KEY = IS_MOTO ? "bss_moto_detail_cache_v2" : "bss_car_detail_cache_v2";
 const DETAIL_DELAY_MS = 1500;
-let isEnrichingDetails = false;
+const DETAIL_TTL_MS = 15 * 60 * 1000;
 
 function needsDetailData(stats, filters, normalized = "", title = "") {
     const keywords = checkKeywords(normalized, filters);
@@ -1668,20 +1725,25 @@ function readDetailCache() {
     }
 }
 
-async function fetchDetailText(url) {
+async function fetchDetailText(url, signal) {
     if (new URL(url, window.location.href).origin !== window.location.origin) {
         throw new Error("Detail mimo Bazoš se nestahuje");
     }
     const cache = readDetailCache();
-    if (cache[url]) return cache[url];
+    if (cache[url]?.expires > Date.now()) return { ...cache[url].value, expires: cache[url].expires };
 
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const response = await fetch(url, { signal });
+    signal?.throwIfAborted();
+    if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status, response });
 
     const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    signal?.throwIfAborted();
     const value = readAdDetail(doc);
     if (!value) throw new Error("Nenalezen nadpis nebo popis detailu");
-    cache[url] = value;
+    for (const key of Object.keys(cache)) {
+        if (!(cache[key]?.expires > Date.now())) delete cache[key];
+    }
+    cache[url] = { value, expires: Date.now() + DETAIL_TTL_MS };
     const keys = Object.keys(cache);
     if (keys.length > 300) delete cache[keys[0]]; // omezíme velikost cache v sessionStorage
     try {
@@ -1689,7 +1751,7 @@ async function fetchDetailText(url) {
     } catch (e) {
         // plná nebo nedostupná paměť – cache jen nepoužijeme
     }
-    return value;
+    return { ...value, expires: cache[url].expires };
 }
 
 // Hodnoty z detailu mají přednost; když chybí, použije se výpis
@@ -1729,60 +1791,93 @@ function mergeStats(listStats, detailStats) {
     return { ...merged, evidence };
 }
 
-// Přeskočená nabídka může detail potřebovat po změně filtrů.
-function nextAdNeedingDetails() {
-    const filters = getFormFilters();
+// Viditelné nabídky první, pak neúplné a nakonec ty s již známým rozporem.
+function detailPriority(ad, stats, filters) {
+    if (ad.style.display !== "none") return 0;
+    const outside = (value, min, max) => value != null &&
+        ((min != null && value < min) || (max != null && value > max));
+    const conflict = outside(stats.powerKw, filters.powerMin, filters.powerMax) ||
+        (stats.yearSource === "production" && outside(stats.year, filters.yearMin, filters.yearMax)) ||
+        (!stats.ccmInferred && outside(stats.ccm, filters.ccmMin, filters.ccmMax)) ||
+        (!stats.mileage?.approximate && outside(stats.mileageKm, null, filters.kmMax));
+    return conflict ? 2 : 1;
+}
+
+function nextAdNeedingDetails(search = activeSearch) {
+    const filters = search?.filters ?? getFormFilters();
+    const queue = search?.queue ?? [];
+    if (queue.length) return queue.shift();
+    if (!hasActiveClientFilters(filters)) return null;
     for (const ad of document.querySelectorAll(".inzeraty.inzeratyflex")) {
-        if (ad.dataset.bssDetail === "1") continue;
+        if (ad.dataset.bssDeleted || search?.skipped.has(ad)) continue;
+        if (ad.dataset.bssDetail === "1" && ad._bssExpires > Date.now()) continue;
         const link = ad.querySelector("h2.nadpis a");
         if (!link) continue;
         const { title, rawText } = listingText(ad);
         const listStats = ad._bssStats ??= analyzeAdText(rawText, title);
         if (isHiddenByType(listStats, filters)) continue;
-        if (needsDetailData(listStats, filters, normalizeText(rawText), title)) return { ad, link, listStats };
+        if (ad._bssDetail || needsDetailData(listStats, filters, normalizeText(rawText), title)) {
+            queue.push({ ad, link, listStats, priority: detailPriority(ad, listStats, filters) });
+        }
     }
-    return null;
+    queue.sort((a, b) => a.priority - b.priority);
+    return queue.shift() ?? null;
 }
 
-function applyDetail({ ad, listStats }, { title, text }) {
+function applyDetail({ ad, listStats }, { title, text, expires }) {
     const rawText = `${title} ${text}`;
     const detailStats = analyzeAdText(rawText, title, "detail");
     ad._bssStats = mergeStats(listStats, detailStats);
     ad._bssDetail = { title, rawText };
     ad._bssVin = findVinInText(rawText);
     ad.dataset.bssDetail = "1";
+    ad._bssExpires = expires ?? Date.now() + DETAIL_TTL_MS;
 }
 
-async function enrichAdsFromDetails() {
-    if (isEnrichingDetails) return;
-    isEnrichingDetails = true;
-
-    const statusEl = document.getElementById("bss-status");
+async function enrichAdsFromDetails(search = activeSearch ?? startSearch(getFormFilters())) {
+    const { filters, controller: { signal } } = search;
+    if (search.loadingDetails || signal.aborted || Date.now() < pausedUntil) return;
+    search.loadingDetails = true;
+    const status = document.getElementById("bss-status");
     try {
-        let job;
-        while ((job = nextAdNeedingDetails())) {
-            // Pokud uživatel mezitím kliknul na načítání dalších stránek, přerušíme dotahování detailů
-            if (isFetchingMore) break;
-
+        while (!signal.aborted && !search.loadingPages && Date.now() >= pausedUntil) {
+            const job = nextAdNeedingDetails(search);
+            if (!job) break;
             const { ad, link } = job;
-            if (statusEl) statusEl.textContent = "⏳ Doplňuji údaje z detailů inzerátů…";
-
-            try {
-                const detail = await fetchDetailText(link.href);
-                applyDetail(job, detail);
-
-                const filters = getFormFilters();
-                evaluateSingleAd(ad, filters, parseKeywords(filters.keywordsIn), parseKeywords(filters.keywordsOut));
-                updateStatusText();
-            } catch (err) {
-                console.warn("Detail inzerátu se nepodařilo načíst, doplňování zastavuji:", err);
-                break; // při chybě (např. 429) nepokračujeme dál
+            if (status) status.textContent = "⏳ Doplňuji údaje z detailů inzerátů…";
+            for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                    const detail = await fetchDetailText(link.href, signal);
+                    if (signal.aborted) return;
+                    applyDetail(job, detail);
+                    evaluateSingleAd(ad, filters, parseKeywords(filters.keywordsIn), parseKeywords(filters.keywordsOut));
+                    break;
+                } catch (err) {
+                    if (signal.aborted) return;
+                    if (err.status === 429) {
+                        search.queue.unshift(job);
+                        pauseRequests(err.response);
+                        return;
+                    }
+                    if (err.status === 404 || err.status === 410) {
+                        ad.dataset.bssDeleted = "1";
+                        ad.style.display = "none";
+                        break;
+                    }
+                    const transient = !err.status || err.status === 408 || err.status >= 500;
+                    if (!transient || attempt > 0) {
+                        search.skipped.add(ad);
+                        break;
+                    }
+                    await sleep(2 * DETAIL_DELAY_MS, signal);
+                    if (signal.aborted || search.loadingPages || Date.now() < pausedUntil) return;
+                }
             }
-            await sleep(DETAIL_DELAY_MS);
+            await sleep(DETAIL_DELAY_MS, signal);
         }
     } finally {
-        isEnrichingDetails = false;
-        if (!isFetchingMore) updateStatusText();
+        search.loadingDetails = false;
+        if (!signal.aborted && !search.loadingPages) updateStatusText();
     }
 }
 
