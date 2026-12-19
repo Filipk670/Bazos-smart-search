@@ -3,6 +3,14 @@ const vm = require("node:vm");
 const { load, listing } = require("./helpers.cjs");
 const car = load("auto.bazos.cz");
 const moto = load("motorky.bazos.cz");
+for (const [title, model, expected] of [
+    ["Octavia 110kw", "110", false], ["Superb 135 kW", "135", false],
+    ["Fabia 110 koní", "110", false], ["Kodiaq 2.0TDI 4×4, 110", "110", false],
+    ["Škoda 110 R 46 kW", "110", true], ["Škoda 135", "135", true],
+    ["VW T6.1 Multivan", "Transporter", false], ["VW T6.1 Multivan", "Multivan", true],
+    ["VW California T6", "Caravelle", false], ["VW California T6", "California", true],
+    ["VW T6.1", "Transporter", true]
+]) assert.equal(car.modelMatches(car.normalizeText(title), model), expected, title + " / " + model);
 
 for (const app of [car, moto]) {
     const data = vm.runInContext("ACTIVE_DATA", app);

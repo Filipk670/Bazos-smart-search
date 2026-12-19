@@ -61,6 +61,8 @@ node tests/pagination.cjs
 node tests/queue.cjs
 ```
 
+Pro [měření kvality na 532 ukázkách](tests/quality-results.md) spusťte `node tests/quality.cjs`. Porovnání vyžaduje Git s historií obsahující oba výchozí commity `5a6ddbb` a `5dc5b11`.
+
 U neúplného nájezdu jako `396xxx` se zobrazí rozsah ≈ 396 000–396 999 km. Pokud limit leží uvnitř rozsahu a část možných hodnot ho překračuje, inzerát se zobrazí jen při zapnuté volbě pro chybějící údaje a nejistý nájezd. Zápisy jako `185k` bez jednotky vyžadují souvislost s nájezdem, aby se nezaměnily s cenou.
 
 Výkon lze zadat s desetinnou čárkou i tečkou. Filtr porovnává nezaokrouhlené hodnoty. PS a „koně“ chápe jako metrické koňské síly, HP jako mechanické. Při zápisu „v TP 35 kW, otevřená na 55 kW“ zobrazí oba údaje a filtruje podle výkonu uváděného prodejcem (55 kW).

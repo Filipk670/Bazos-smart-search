@@ -9,7 +9,7 @@ const CAR_DATA = {
     vw: {
         name: "Volkswagen",
         path: "/volkswagen/",
-        models: ["Golf", "Passat", "Tiguan", "Touran", "Touareg", "Polo", "Arteon", "Caddy", "Sharan", "Transporter", "Multivan", "Caravelle", "Up!", "Scirocco", "ID.3", "ID.4", "ID.5", "ID.7", "ID. Buzz", "T-Roc", "T-Cross", "Taigo", "Tayron", "Taos", "Amarok", "Crafter", "Beetle", "Bora", "Jetta", "Vento", "Lupo", "Fox", "Phaeton", "Eos", "LT"]
+        models: ["Golf", "Passat", "Tiguan", "Touran", "Touareg", "Polo", "Arteon", "Caddy", "Sharan", "Transporter", "Multivan", "Caravelle", "California", "Up!", "Scirocco", "ID.3", "ID.4", "ID.5", "ID.7", "ID. Buzz", "T-Roc", "T-Cross", "Taigo", "Tayron", "Taos", "Amarok", "Crafter", "Beetle", "Bora", "Jetta", "Vento", "Lupo", "Fox", "Phaeton", "Eos", "LT"]
     },
     audi: {
         name: "Audi",

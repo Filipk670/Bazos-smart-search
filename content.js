@@ -168,6 +168,17 @@ function modelMatches(normalizedText, model) {
 
 // Model se hledá jako celé slovo: "A1" nesedí na "A100", ale "Mazda 3" sedí na "mazda3", "mazda-3" i "mazda 3"
 function findOfferedModel(normalizedText, model) {
+    // Číselný model nesmí pocházet z výkonu, nájezdu ani z údaje za typem motoru.
+    if (/^\d+$/.test(model)) {
+        normalizedText = normalizedText
+            .replace(/\b\d+(?:[. ,]\d{3})?(?=\s*(?:kw|w|koni|hp|ps|km|tkm|tis|kc|ccm)\b)/g, " ")
+            .replace(/(?<![a-z])(?:tdi|tsi|hdi|dci|mpi)\s+(?:4[x×]4[ ,]+)?\d{2,3}\b/g, " ");
+    }
+    // Generace T6 apod. je společná více řadám. Přednost má uvedený název.
+    if (["Transporter", "Multivan", "Caravelle"].includes(model) &&
+        /\b(?:transporter\w*|multivana?|caravel+[ae]|california|doka)\b/.test(normalizedText)) {
+        normalizedText = normalizedText.replace(/\bt[3-7](?:\.\d)?\b/g, " ");
+    }
     // Alternativní označení (E320 = Třída E, 320d = Řada 3 ...) z data.js
     const aliases = Object.hasOwn(MODEL_ALIASES, model) ? MODEL_ALIASES[model]
         : Object.hasOwn(MODEL_CONTEXT_PATTERNS, model) ? MODEL_CONTEXT_PATTERNS[model] : null;
@@ -879,6 +890,20 @@ function setupButtons() {
     });
 }
 
+function isStandalonePart(subject, description) {
+    // Rozhoduje předmět nabídky, samotná zmínka o výbavě v popisu nestačí.
+    const item = subject.replace(/^(?:prodam|nabizim|v zaruce)\b[\s–-]*/, "")
+        .replace(/^(?:(?:original(?:ni)?|kompletni|pravy|prava|pravou|levy|leva|levou|predni|zadni|moto) )+/, "");
+    if (/^(?:blatnik|naraznik|vyfuk|vidlice|karburatory?|stupack[ayu]|brzdov[ey] kotouc|spojkove pruziny|dratena kola|nadrze|nosic[e]?|brasny|kufry|samolepk[ay]|helma|bunda|dres|pas na nadrz|doplnky na|latka na calouneni|virtual cockpit|ruzne dily)\b/.test(item)) return true;
+    if (/^(?:plexi|membrana karburatoru|(?:horni a spodni |horni |spodni )?padaci ram)\b/.test(item) ||
+        /\bhlava \+ valec\b/.test(item)) return true;
+    if (/^(?:motor|prevodovka) [a-z]{3,4}$/.test(item) && /^prodam\b/.test(description)) return true;
+    if (/^prodam (?:kompletni motor|karburatory|zavazicka|kufry)\b/.test(description) ||
+        /^prodam motor\b/.test(subject)) return true;
+    if (/\b(?:nahradni dily|nd)$/.test(subject) && !/\b(?:pridam|plus|s|a|bez)\b|\+/.test(subject)) return true;
+    return /^original\b/.test(description) && /\b(?:blatnik|naraznik|kapota|svetla)\b/.test(subject);
+}
+
 function classifyAd(normalized, titleText, year, mileageKm, powerKw) {
     const text = normalized.replace(/\s+/g, " ").trim();
     const title = normalizeText(titleText).replace(/\s+/g, " ").trim();
@@ -892,6 +917,9 @@ function classifyAd(normalized, titleText, year, mileageKm, powerKw) {
 
     // Příslušenství přiložené k vozidlu není předmětem nabídky.
     const subject = title.split(/\b(?:pridam|pridavam|prilozim|vcetne|k tomu)\b/)[0].trim();
+    if (isStandalonePart(subject, description)) {
+        return { kind: "part", reason: "samostatný díl nebo příslušenství" };
+    }
     if (/^(?:nahradni dily|dily|nd|sada pneumatik)\b/.test(subject)) {
         return { kind: "part", reason: "nabídka dílů v nadpisu" };
     }
@@ -921,42 +949,78 @@ function isHiddenByType(stats, filters) {
 // Kontext vztahujeme vždy k jednomu číslu. Cena nebo servis u sousedního
 // údaje tak nevyřadí skutečný stav tachometru.
 function detectMileage(normalized) {
-    const text = normalized.replace(/\s+/g, " ").replace(/\bcca\./g, "cca");
+    const text = normalized.replace(/\s+/g, " ")
+        .replace(/\b\d{1,3}[. ]\d[o0]{2}(?=\s*km\b)/g, n => n.replace(/o/g, "0"))
+        .replace(/\b(?:pocet najetych kilometru|stav tachom?\b\.?)\s*:? */g, "stav tachometru: ")
+        .replace(/\bcca\.?\s*(?=\d)/g, "cca ")
+        .replace(/\bcca\./g, "cca")
+        .replace(/\bnajeto (\d{1,3} \d{3}) k\s*\.{3}$/, "najeto $1")
+        .replace(/(\d)\s*t\.\s*km\b/g, "$1tkm")
+        .replace(/\b(najeto|najezd) (\d{1,3})t\./g, "$1 $2 tis.")
+        .replace(/\bnajazdom\b/g, "najezdem")
+        .replace(/\bpocet km\s*:/g, "stav tachometru:")
+        .replace(/\bca\.\s*(?=\d)/g, "cca ")
+        .replace(/\b(\d{1,3})\. (?=tisic\b)/g, "$1 ")
+        .replace(/(\b(?:19|20)\d{2}\/\d{2,3}tis)(?=\/\d+ mist\b)/g, "$1 km")
+        .replace(/\b(\d{1,3})\.(?=tkm\b|tis\b)/g, "$1 ")
+        .replace(/\b(?:km\s*:|kilometre\b|stav tach\.|naj\.(?=\s*\d))\s*/g, "najeto ")
+        .replace(/\bnejeto\b/g, "najeto");
     // Číslo (včetně maskovaných míst), násobek tisíce a jednotka km.
     const pattern = /(?<![a-z0-9])(\d[\dx]{0,2}[ .,][\dx]{3}|\d[\dx]{0,6})(?![\dx])(?:\s*(tisic(?:u|e)?|tis\.?|t(?=\s*km)|k(?![a-z])))?(?:\s*(km|kilometr[a-z]*))?(?![a-z0-9])/g;
     const odometer = /\b(?:stav (?:tachometru|km|kilometru)|tachometr|na (?:budiku|tachometru|tachu))\b/;
     const label = /\b(?:najet[oaey]|najezd(?:em)?|ujeto)\b/;
-    const unrelated = /\b(?:rozvod\w*|servis(?!ni knizka)\w*|olej\w*|interval\w*|dojezd\w*|zaruk\w*|garance|spotreba|vymen\w*|kazd\w*|pred|rychlost\w*|cena|cenovka|za rok|rocne)\b/;
+    const unrelated = /\b(?:rozvod\w*|servis(?!ni knizka|ovan)\w*|olej\w*|interval\w*|dojezd\w*|zaruk\w*|zaruc[ei]|garance|spotreba|vymen\w*|kazd\w*|pred|rychlost[i]?|cena|cenovka|za (?:posledni )?(?:rok|\d+ (?:roky|let|mesicu))|rocne)\b/;
     let best = null;
     let previousEnd = 0;
     for (const match of text.matchAll(pattern)) {
         const [raw, number, scale, unit] = match;
         const end = match.index + raw.length;
         const before = text.slice(Math.max(previousEnd, match.index - 65), match.index)
-            .split(/[,;!?]|\.(?= )/).pop().trim();
+            .split(/\b(?:vyrobeno|rok vyroby|auto ma|vozidlo ma|rok \d{4}|pravidelny servis|po (?:prvnim )?servise a ma)\b|(?:^| )[-–] (?=najeto)|\bv (?:tovarni )?zaruce\b(?=[^;]*\bnajeto\b)/).pop()
+            .split(/[,;!?|]|\.(?= )|\b(?:kc|czk|eur)\b|(?=\bdolozeny najezd\b)/).pop().trim();
         const after = text.slice(end, end + 35).trimStart();
-        if (/^(?:\/\s*h|h\b|[,.]\s*-|kc\b|czk\b|eur\b|€|kw\b|ccm\b|cm3\b|koni\b)/.test(after)) continue;
-        if (/\b(?:l|litru?)\s*\/$/.test(before)) continue;
+        if (/^(?:\/\s*h|h\b|kc\b|czk\b|eur\b|€|kw\b|ccm\b|cm3\b|koni\b)/.test(after)) continue;
+        if (!unit && /^[,.](?:\s*-|\d)/.test(after)) continue;
+        if (/(?:l|litru?)\s*\/$/.test(before)) continue;
+        if (/^(?:mt\s*h|mh|moto\s*h(?:od\w*)?|hodin\w*|zpatky|zpet)\b/.test(after)) continue;
+        if (/\b(?:posledni proveden\w*|posledni \d+\/\d+ pri|pri najezdu|na tlumici|dojazd\w*)\b/.test(before) ||
+            /(?:^|[.:] )pneu najeto\b/.test(before) ||
+            /^(?:probehla vymena|byl menen|byly meneny)\b/.test(after)) continue;
+        if (/^(?:od|po) (?:posledni\w* |velke\w* )?(?:servis\w*|vymen\w*|oprav\w*)\b/.test(after)) continue;
+        if (unit && /^\s*:/.test(after)) continue;
+        if (/\b(?:desmo|servis) (?:delan\w*|proveden\w*)/.test(before)) continue;
+        if (/\b(?:prodam|nabizim)\b[^.!?]{0,40}\b(?:vzduchovy filtr|sadu pneumatik|sadu kol)\b/.test(text)) continue;
 
         // V „Octavia 3 najeto 850 km“ patří popisek až k následujícímu číslu.
-        const onDial = odometer.test(before) || (unit && /^na (?:budiku|tachometru|tachu)\b/.test(after));
+        const onDial = odometer.test(before) || (unit && /^(?:na (?:budiku|tachometru|tachu)|stav tachometru(?!\s*:?\s*\d))\b/.test(after));
         const explicit = label.test(before) || (unit && /^najeto\b/.test(after));
+        const miles = !unit && /^(?:mil|mile|miles|mili|mi)\b/.test(after);
         if (!unit && !onDial && !explicit) continue;
+        // Po useknutém „nájezd“ může následovat název motorky s objemem.
+        if (!unit && !scale && !onDial && !/(?:najet[oaey]|najezd(?:em)?|ujeto)[\s:≈~=-]*(?:(?:cca|asi|zhruba|priblizne|poctivych|pouze|jen) *)?$/.test(before)) continue;
         previousEnd = end;
-        if (!onDial && unrelated.test(before)) continue;
+        if (/\bfiltr\w* (?:ma|najel)\b/.test(before)) continue;
+        const context = before.replace(/\b(?:\d+ rychlosti|vymenim)\b/g, "");
+        if (!onDial && unrelated.test(context)) continue;
         if (!onDial && /\bmotor(?:u|em)?\b(?!\s+\d[.,]\d)/.test(before)) continue;
-        if (!onDial && /^(?:po|od) (?:vymen\w*|servisu|opravy)\b/.test(after)) continue;
 
         const digits = number.replace(/[ .,]/g, "");
+        // Krátký konec výpisu („najeto 10…“) může být začátek tisíců.
+        if (!unit && !scale && !onDial && /^\d{1,2}$/.test(digits) && /^[.…]*$/.test(after)) continue;
         if (scale && digits.length > 3) continue;
         if (!unit && !scale && isPlausibleYear(Number(digits))) continue;
-        const multiplier = scale ? 1000 : 1;
-        const min = Number(digits.replace(/x/g, "0")) * multiplier;
-        const max = Number(digits.replace(/x/g, "9")) * multiplier;
+        const multiplier = (scale ? 1000 : 1) * (miles ? 1.609344 : 1);
+        const min = Math.round(Number(digits.replace(/x/g, "0")) * multiplier);
+        const max = Math.round(Number(digits.replace(/x/g, "9")) * multiplier);
         const approximate = min !== max || /\b(?:cca|asi|zhruba|priblizne)\b|[~≈]/.test(before);
         const priority = onDial ? 3 : explicit ? 2 : 1;
-        if (!best || priority > best.priority || (priority === best.priority && best.approximate && !approximate)) {
-            best = { min, max, approximate, priority, excerpt: raw.trim() };
+        // U stejného údaje vyhrává přesný zápis i nad výslovně označenou zkratkou.
+        const rounded = !!scale || approximate;
+        const sameThousands = best && Math.floor(best.min / 1000) === Math.floor(min / 1000);
+        const preferPrecision = sameThousands && best.rounded !== rounded && priority < 3 && best.priority < 3;
+        if (!best || (preferPrecision ? !rounded :
+            priority > best.priority || (priority === best.priority && best.approximate && !approximate))) {
+            best = { min, max, approximate, priority, rounded, excerpt: raw.trim() + (miles ? " mil" : "") };
         }
     }
     return best;
