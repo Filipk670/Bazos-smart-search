@@ -1,11 +1,11 @@
-// Bazoš Smart Search – content script (v0.7)
+// Bazoš Smart Search – content script
 
 const IS_MOTO = window.location.hostname === "motorky.bazos.cz";
 const ACTIVE_DATA = IS_MOTO ? MOTO_DATA : CAR_DATA;
 const STORAGE_KEY = IS_MOTO ? "bss_moto_filters" : "bss_car_filters";
 const AUTOFETCH_KEY = IS_MOTO ? "bss_moto_autofetch" : "bss_car_autofetch";
 
-const APP_VERSION = "0.7";
+const APP_VERSION = globalThis.chrome?.runtime?.getManifest?.().version;
 const MIN_YEAR = 1970;
 const SLIDER_MIN_YEAR = 1999;
 const MAX_YEAR = new Date().getFullYear();
@@ -302,7 +302,7 @@ function initSmartSearch() {
     <div class="bss-header">
       <div class="bss-title">
         <span>${IS_MOTO ? "🏍️" : "🚗"} Bazoš Smart Search</span>
-        <span class="bss-badge">v${APP_VERSION}</span>
+        ${APP_VERSION ? `<span class="bss-badge">v${APP_VERSION}</span>` : ""}
       </div>
       <span id="bss-status" style="font-size: 12px; font-weight: 600; color: #ff6600;">Připraveno k filtrování</span>
     </div>

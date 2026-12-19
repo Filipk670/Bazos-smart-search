@@ -1,5 +1,7 @@
 # Bazoš Smart Search
 
+[Novinky ve verzi 0.8.0](RELEASE_NOTES.md) · [Stažení vydaných verzí](https://github.com/Filipk670/Bazos-smart-search/releases)
+
 <img width="1265" height="349" alt="Snímek obrazovky 2026-10-30 165838" src="https://github.com/user-attachments/assets/eb6165d7-8515-49f9-bc32-ac2e12cf6e87" />
 
 Chytré filtrování pro český Bazoš (`auto.bazos.cz` a `motorky.bazos.cz`). Rozšíření do prohlížeče, které přidává pokročilé filtry, automaticky vyhazuje náhradní díly a na pozadí samo dotahuje další inzeráty z dalších stránek.
@@ -27,14 +29,18 @@ Výrazy oddělujte čárkou. Hledání rozlišuje celá slova, ignoruje velikost
 
 Jelikož rozšíření zatím není v oficiálním obchodu Chrome Web Store, instaluje se v režimu pro vývojáře:
 
-1. Stáhněte si tento repozitář (zelené tlačítko **Code** -> **Download ZIP**) a rozbalte složku do počítače.
+1. V [přehledu vydání](https://github.com/Filipk670/Bazos-smart-search/releases) stáhněte soubor `Bazos-Smart-Search-v0.8.0.zip` a rozbalte ho do složky, kterou ponecháte v počítači. Pro vývoj můžete použít také **Code → Download ZIP**.
 2. Otevřete prohlížeč a do adresního řádku zadejte:
    * Chrome: `chrome://extensions/`
    * Brave: `brave://extensions/`
    * Edge: `edge://extensions/`
 3. Vpravo nahoře zapněte **Režim pro vývojáře** (Developer mode).
-4. Vlevo nahoře klikněte na **Načíst rozbalené** (Load unpacked) a vyberte rozbalenou složku `bazos-smart-search`.
+4. Klikněte na **Načíst rozbalené** (Load unpacked) a vyberte složku přímo obsahující `manifest.json`.
 5. Hotovo! Otevřete [auto.bazos.cz](https://auto.bazos.cz) nebo [motorky.bazos.cz](https://motorky.bazos.cz) a chytrý panel se automaticky zobrazí nahoře nad inzeráty.
+
+### Aktualizace rozbaleného rozšíření
+
+Nahraďte soubory v původní instalační složce obsahem nového balíčku. Ve správě rozšíření klikněte u Bazoš Smart Search na ikonu obnovení. Zkontrolujte verzi 0.8.0 a obnovte otevřené stránky Bazoše.
 
 ## Technologie
 
