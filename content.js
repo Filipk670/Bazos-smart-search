@@ -14,7 +14,8 @@ const REQUEST_DELAY_MS = 800; // pauza mezi načítáním stránek, aby to nepů
 const AUTO_FETCH_THRESHOLD = 6; // při automatickém dotahování chceme alespoň tolik vyhovujících
 const MAX_PAGES_PER_SCAN = 12;
 
-let currentOffset = 0;
+let paginationState = null;
+const visitedPages = new Set();
 let isFetchingMore = false;
 let noMorePages = false;
 const seenAdUrls = new Set();
@@ -183,6 +184,8 @@ function formatPriceLabel(price) {
 
 function hasActiveClientFilters(filters) {
     return Boolean(
+        filters.model ||
+        filters.hideParts ||
         filters.fuel ||
         filters.ccmMin ||
         filters.ccmMax ||
@@ -191,8 +194,8 @@ function hasActiveClientFilters(filters) {
         filters.yearMin ||
         filters.yearMax ||
         filters.kmMax != null ||
-        filters.keywordsIn.trim() ||
-        filters.keywordsOut.trim()
+        filters.keywordsIn?.trim() ||
+        filters.keywordsOut?.trim()
     );
 }
 
@@ -211,16 +214,8 @@ function initSmartSearch() {
     const shouldAutoFetch = sessionStorage.getItem(AUTOFETCH_KEY) === "1";
     sessionStorage.removeItem(AUTOFETCH_KEY);
 
-    const pathMatch = window.location.pathname.match(/\/(\d+)\/?$/);
-    const urlParams = new URLSearchParams(window.location.search);
-    if (pathMatch) {
-        currentOffset = parseInt(pathMatch[1], 10);
-    } else if (urlParams.get("crp")) {
-        currentOffset = parseInt(urlParams.get("crp"), 10);
-    }
-
     document.querySelectorAll(".inzeraty.inzeratyflex h2.nadpis a").forEach((a) => {
-        seenAdUrls.add(a.getAttribute("href"));
+        seenAdUrls.add(adKey(a));
     });
 
     const panel = document.createElement("div");
@@ -818,10 +813,12 @@ function setupButtons() {
         const searchQuery = [ownPage ? "" : brandQuery, variants ? "" : filters.model].filter(Boolean).join(" ");
 
         const params = new URLSearchParams();
-        if (searchQuery) {
-            params.set("hledat", searchQuery);
-            params.set("hlokalita", "");
-            params.set("humkreis", "25");
+        if (searchQuery) params.set("hledat", searchQuery);
+        const current = new URLSearchParams(window.location.search);
+        for (const key of ["hlokalita", "humkreis"]) {
+            const field = document.querySelector(`[name="${key}"]`);
+            const value = field?.value.trim() ?? current.get(key);
+            if (value && (key === "hlokalita" || params.has("hlokalita"))) params.set(key, value);
         }
         if (filters.priceMin) params.set("cenaod", filters.priceMin);
         if (filters.priceMax) params.set("cenado", filters.priceMax);
@@ -1351,17 +1348,33 @@ function updateStatusText() {
     }
 }
 
-function buildNextPageUrl(offset) {
-    const urlObj = new URL(window.location.href);
-    let basePath = urlObj.pathname.replace(/\/\d+\/?$/, "/");
-    if (!basePath.endsWith("/")) basePath += "/";
+function adKey(link) {
+    const href = link?.getAttribute("href");
+    if (!href) return null;
+    const url = new URL(href, window.location.href);
+    if (url.origin !== window.location.origin) return null;
+    return url.pathname.match(/^\/inzerat\/(\d+)(?:\/|$)/)?.[1] ?? null;
+}
 
-    urlObj.pathname = `${basePath}${offset}/`;
-    if (urlObj.searchParams.has("crp")) {
-        urlObj.searchParams.set("crp", offset.toString());
+// Na Bazoši se počet inzerátů na stránce může měnit. Další krok určuje odkaz.
+function readPagination(doc, base) {
+    const nav = doc.querySelector(".strankovani");
+    if (!nav) return { reason: "layout" };
+    const number = Number(nav.querySelector(".cisla")?.textContent);
+    const links = [...nav.querySelectorAll("a[href]")];
+    const next = links.find(a => a.rel === "next" || /^další(?:\s|$)/iu.test(a.textContent.trim()))
+        ?? links.find(a => number > 0 && Number(a.textContent) === number + 1);
+    if (!next) {
+        const last = number > 1 && links.length && links.every(a =>
+            (Number(a.textContent) > 0 && Number(a.textContent) < number) || /^předchozí/i.test(a.textContent.trim()));
+        return { reason: last ? "end" : "layout" };
     }
-
-    return urlObj.toString();
+    const href = next.getAttribute("href");
+    if (!href) return { reason: "layout" };
+    const url = new URL(href, base);
+    if (url.origin !== window.location.origin) return { reason: "layout" };
+    url.hash = "";
+    return { url: url.href, number: number > 0 ? number + 1 : Number(next.textContent) || "?" };
 }
 
 function setLoadingState(btn, statusEl, pageNumber, foundSoFar) {
@@ -1385,7 +1398,12 @@ function finishLoadingState(btn, { newlyMatchedCount, pagesScanned, stopReason }
         label =
             newlyMatchedCount > 0
                 ? `📥 Načteno +${newlyMatchedCount} – konec výsledků`
-                : "✅ Prohledány všechny dostupné stránky na Bazoši";
+                : "Konec výsledků podle stránkování Bazoše";
+    } else if (stopReason === "layout") {
+        label = "⚠️ Nerozpoznaná stránka nebo stránkování. Hledání není dokončeno.";
+    } else if (stopReason === "cycle") {
+        disabled = visitedPages.has(paginationState.url);
+        label = "⚠️ Stránky se opakují. Hledání není dokončeno.";
     } else if (stopReason === "error") {
         label =
             newlyMatchedCount > 0
@@ -1421,62 +1439,69 @@ async function fetchUntilMatchesFound(targetNewMatches = 5, maxPagesToScan = MAX
 
     let newlyMatchedCount = 0;
     let pagesScanned = 0;
-    let stopReason = null; // "error" = dočasný problém, "end" = došly stránky
+    let stopReason = null;
+    if (!paginationState) {
+        visitedPages.add(window.location.href);
+        paginationState = readPagination(document, window.location.href);
+    }
 
     while (newlyMatchedCount < targetNewMatches && pagesScanned < maxPagesToScan) {
-        pagesScanned++;
-        currentOffset += 20;
-        const pageNumber = Math.floor(currentOffset / 20) + 1;
-
-        setLoadingState(btn, statusEl, pageNumber, newlyMatchedCount);
+        const { url, number, reason } = paginationState;
+        if (reason || visitedPages.has(url)) {
+            stopReason = reason || "cycle";
+            break;
+        }
+        setLoadingState(btn, statusEl, number, newlyMatchedCount);
         await sleep(REQUEST_DELAY_MS);
-
         try {
-            const response = await fetch(buildNextPageUrl(currentOffset));
-
-            // 404 = za poslední stránkou; jiné chyby (429, 5xx...) nejsou konec výsledků
-            if (response.status === 404) {
-                noMorePages = true;
-                stopReason = "end";
-                break;
-            }
+            const response = await fetch(url);
             if (!response.ok) {
-                console.warn(`Bazoš vrátil HTTP ${response.status}, přerušuji načítání.`);
                 stopReason = "error";
                 break;
             }
-
-            const htmlText = await response.text();
-            const parser = new DOMParser();
-            const doc = parser.parseFromString(htmlText, "text/html");
-            const fetchedAds = doc.querySelectorAll(".inzeraty.inzeratyflex");
-
-            if (fetchedAds.length === 0) {
-                noMorePages = true;
-                stopReason = "end";
+            const base = response.url || url;
+            if (new URL(base).origin !== window.location.origin) {
+                stopReason = "layout";
+                break;
+            }
+            if (visitedPages.has(base)) {
+                stopReason = "cycle";
+                break;
+            }
+            const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+            const rows = [...doc.querySelectorAll(".inzeraty.inzeratyflex")].map(ad => ({
+                ad, key: adKey(ad.querySelector("h2.nadpis a"))
+            }));
+            if (!rows.length || rows.some(row => !row.key)) {
+                stopReason = "layout";
+                break;
+            }
+            const following = readPagination(doc, base);
+            if (following.reason === "layout") {
+                stopReason = "layout";
+                break;
+            }
+            let added = 0;
+            for (const { ad, key } of rows) {
+                if (seenAdUrls.has(key)) continue;
+                sanitizeAdNode(ad);
+                const matches = evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords);
+                anchor.parentNode.insertBefore(ad, anchor);
+                seenAdUrls.add(key);
+                added++;
+                if (matches) newlyMatchedCount++;
+            }
+            if (!added) {
+                stopReason = "cycle";
                 break;
             }
 
-            let newUniqueAdsOnPage = 0;
-
-            fetchedAds.forEach((ad) => {
-                const linkEl = ad.querySelector("h2.nadpis a");
-                const href = linkEl ? linkEl.getAttribute("href") : null;
-
-                if (href && seenAdUrls.has(href)) return;
-                if (href) seenAdUrls.add(href);
-
-                newUniqueAdsOnPage++;
-
-                anchor.parentNode.insertBefore(sanitizeAdNode(ad), anchor);
-                if (evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords)) {
-                    newlyMatchedCount++;
-                }
-            });
-
-            if (newUniqueAdsOnPage === 0) {
-                noMorePages = true;
-                stopReason = "end";
+            // Teprve úspěšně zpracovaná stránka posune kurzor pro další kliknutí.
+            pagesScanned++;
+            visitedPages.add(url).add(base);
+            paginationState = following;
+            if (following.reason || visitedPages.has(following.url)) {
+                stopReason = following.reason || "cycle";
                 break;
             }
         } catch (err) {
@@ -1486,6 +1511,7 @@ async function fetchUntilMatchesFound(targetNewMatches = 5, maxPagesToScan = MAX
         }
     }
 
+    noMorePages = stopReason === "end";
     isFetchingMore = false;
     updateStatusText();
     finishLoadingState(btn, { newlyMatchedCount, pagesScanned, stopReason });

@@ -57,6 +57,7 @@ node tests/models.cjs
 node tests/ccm.cjs
 node tests/detail.cjs
 node tests/keywords.cjs
+node tests/pagination.cjs
 ```
 
 U neúplného nájezdu jako `396xxx` se zobrazí rozsah ≈ 396 000–396 999 km. Pokud limit leží uvnitř rozsahu a část možných hodnot ho překračuje, inzerát se zobrazí jen při zapnuté volbě pro chybějící údaje a nejistý nájezd. Zápisy jako `185k` bez jednotky vyžadují souvislost s nájezdem, aby se nezaměnily s cenou.

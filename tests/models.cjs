@@ -78,13 +78,14 @@ assert.equal(moto.analyzeAdText("MT-09, výměna za MT-07").ccm, null);
 assert.equal(moto.analyzeAdText("MT-09 r.v. 2019, výměna za MT-07").ccm, 847);
 
 // Spuštění skutečné obsluhy tlačítka se simulovanou navigací, bez požadavků na Bazoš.
-function search(app, brand, model) {
+function search(app, brand, model, location = {}, prices = {}) {
     let submit;
     app.document.getElementById = id => ({
         reportValidity: () => true,
         addEventListener(event, fn) { if (id === "bss-submit") submit = fn; }
     });
-    app.getFormFilters = () => ({ brand, model });
+    app.document.querySelector = selector => location[selector];
+    app.getFormFilters = () => ({ brand, model, ...prices });
     app.localStorage = app.sessionStorage = { setItem() {} };
     app.URLSearchParams = URLSearchParams;
     app.window.location.href = "";
@@ -94,10 +95,16 @@ function search(app, brand, model) {
 }
 assert.equal(search(car, "renault", "Thalia"), "https://auto.bazos.cz/renault/");
 assert.equal(search(car, "mercedes", "Třída E"), "https://auto.bazos.cz/mercedes/");
-assert.match(search(car, "lexus", "IS"), /hledat=Lexus&/);
-assert.match(search(moto, "yamaha", "MT-07"), /hledat=Yamaha\+MT-07&/);
-assert.match(search(moto, "honda", "CB 500"), /hledat=Honda\+CB\+500&/);
-assert.match(search(moto, "jawa", "350"), /hledat=Jawa\+350&/);
-assert.match(search(car, "peugeot", "2008"), /hledat=2008&/);
-assert.match(search(car, "peugeot", "308"), /hledat=308&/);
+assert.match(search(car, "lexus", "IS"), /hledat=Lexus$/);
+assert.match(search(moto, "yamaha", "MT-07"), /hledat=Yamaha\+MT-07$/);
+assert.match(search(moto, "honda", "CB 500"), /hledat=Honda\+CB\+500$/);
+assert.match(search(moto, "jawa", "350"), /hledat=Jawa\+350$/);
+assert.match(search(car, "peugeot", "2008"), /hledat=2008$/);
+assert.match(search(car, "peugeot", "308"), /hledat=308$/);
+const area = { '[name="hlokalita"]': { value: "11000" }, '[name="humkreis"]': { value: "50" } };
+assert.equal(search(car, "skoda", "Octavia", area, { priceMax: "200000" }),
+    "https://auto.bazos.cz/skoda/?hlokalita=11000&humkreis=50&cenado=200000");
+car.window.location.search = "?hlokalita=60200&humkreis=75";
+assert.equal(search(car, "ford", "Focus", {}, { priceMin: "50000" }),
+    "https://auto.bazos.cz/ford/?hlokalita=60200&humkreis=75&cenaod=50000");
 console.log("OK – alternativní názvy, výměny, díly a vyhledávací adresy.");
