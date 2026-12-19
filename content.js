@@ -68,10 +68,23 @@ function escapeRegex(str) {
     return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-// Model se hledá jako celé slovo: "A1" nesedí na "A100", ale "Mazda 3" sedí na "mazda3", "mazda-3" i "mazda 3"
+// Model hledáme jen v části o nabízeném vozidle. „Vyměním X za Y“ ponechá X.
+function offeredModelText(text) {
+    return text
+        .replace(/\b(?:vymenim|vymen[ayu]|vymenit|vymenil bych|vymenou)\b([^;!?\n]*?)\bza\b[^;!?\n]*/g, "$1")
+        .replace(/\b(?:pasuje (?:na|do)|sedi na|kompatibilni s|vhodn[eya] pro|urcen[eya] pro|(?:dily|kola|pneu|vyfuk|prevodovka|tazne zarizeni) (?:na|pro|z))\b[^;!?\n]*/g, "")
+        .trim();
+}
+
 function modelMatches(normalizedText, model) {
+    return matchesOfferedModel(offeredModelText(normalizedText), model);
+}
+
+// Model se hledá jako celé slovo: "A1" nesedí na "A100", ale "Mazda 3" sedí na "mazda3", "mazda-3" i "mazda 3"
+function matchesOfferedModel(normalizedText, model) {
     // Alternativní označení (E320 = Třída E, 320d = Řada 3 ...) z data.js
-    const aliases = Object.prototype.hasOwnProperty.call(MODEL_ALIASES, model) ? MODEL_ALIASES[model] : null;
+    const aliases = Object.hasOwn(MODEL_ALIASES, model) ? MODEL_ALIASES[model]
+        : Object.hasOwn(MODEL_CONTEXT_PATTERNS, model) ? MODEL_CONTEXT_PATTERNS[model] : null;
     if (aliases) {
         return aliases.some((src) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${src})(?!\\p{N})`, "u").test(normalizedText));
     }
@@ -724,22 +737,14 @@ function setupButtons() {
         const filters = getFormFilters();
         localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...filters, separateFuels: true }));
 
-        let targetPath = "/";
-        let searchQuery = "";
-
-        if (IS_MOTO) {
-            // U motorek skládáme dotaz z názvu značky a modelu
-            const brandName = filters.brand && ACTIVE_DATA[filters.brand] ? ACTIVE_DATA[filters.brand].brandQuery : "";
-            searchQuery = [brandName, filters.model].filter(Boolean).join(" ");
-        } else {
-            const brandData = filters.brand ? ACTIVE_DATA[filters.brand] : null;
-            const ownPage = Boolean(brandData && BAZOS_MENU_PATHS.has(brandData.path));
-            targetPath = ownPage ? brandData.path : "/";
-            // Vyhledávání na Bazoši je jen slovní: model s alternativními označeními (E320, 320d...) hledáme
-            // jen podle značky a výsledky se filtrují v prohlížeči (modelMatches), jinak by se ztratily.
-            const modelForServer = filters.model && !Object.prototype.hasOwnProperty.call(MODEL_ALIASES, filters.model) ? filters.model : "";
-            searchQuery = [!ownPage && brandData ? brandData.name : "", modelForServer].filter(Boolean).join(" ");
-        }
+        const brand = ACTIVE_DATA[filters.brand];
+        const ownPage = !IS_MOTO && brand && BAZOS_MENU_PATHS.has(brand.path);
+        const targetPath = ownPage ? brand.path : "/";
+        // Bazoš u MT-07 najde i MT07 a MT 07. Odlišné názvy (např. E320 / Třída E)
+        // ale potřebují širší dotaz a následné rozlišení v prohlížeči.
+        const variants = Object.hasOwn(MODEL_ALIASES, filters.model);
+        const brandQuery = IS_MOTO ? brand?.brandQuery : brand?.name;
+        const searchQuery = [ownPage ? "" : brandQuery, variants ? "" : filters.model].filter(Boolean).join(" ");
 
         const params = new URLSearchParams();
         if (searchQuery) {
@@ -1092,13 +1097,14 @@ function analyzeAdText(text, titleText = "") {
 
 // Najde objem motoru podle názvu modelu v už normalizovaném textu inzerátu
 function inferCcmFromModel(normalizedText, year = null) {
-    if (modelMatches(normalizedText, "MT-03")) {
+    const offered = offeredModelText(normalizedText);
+    if (matchesOfferedModel(offered, "MT-03")) {
         if (year !== null && year <= 2014) return 660;
         if (year !== null && year >= 2016) return 321;
         return null; // pokud rok nevíme, raději neodhadujeme
     }
     for (const [model, ccm] of Object.entries(MOTO_CCM)) {
-        if (modelMatches(normalizedText, model)) return ccm;
+        if (matchesOfferedModel(offered, model)) return ccm;
     }
     return null;
 }

@@ -584,12 +584,10 @@ const PART_TITLE_REGEX = withoutDiacritics(/(?<![\p{L}\p{N}])(disk(?:y|ů|u|es)?
 // Hledání podle názvu zachytí i označení, která prodejci na Bazoši běžně píšou
 // (E 320 = Třída E, 320d = Řada 3, W211 = Třída E, Yuan Plus = Atto 3, R56 = Mini Cooper ...).
 // Vzory jsou psané pro normalizovaný text (malá písmena, bez diakritiky).
-// Pokud má model záznam zde, použijí se JEN tyto vzory – proto obsahují i základní název.
-// Označení, které patří více modelům téže značky (např. T5, Avant, Sportback), záměrně NEPŘIŘAZUJI,
-// aby se inzerát nezobrazil u špatného modelu.
+// Vzory zahrnují i původní názvy. Výjimky jako Ka/Ka+ a Soul/e-Soul musí zůstat oddělené.
 
 // Za číslem nesmí být další číslice (aby "E 220 000 km" nebylo E 220)
-const MODEL_CODE_END = "(?!\\s?\\d{3}|[.,]\\d|\\p{N})";
+const MODEL_CODE_END = "(?!\\s?\\d{3}(?!\\d)|[.,]\\d|\\p{N})";
 // Kód nesmí být součástí většího čísla nebo desetinného čísla ("1.8v" není "8v")
 const MODEL_CODE_PRE = "(?<![\\p{L}\\p{N}.,])";
 // Kód nesmí pokračovat dalším písmenem nebo číslicí
@@ -599,9 +597,28 @@ const modelCode = (src) => `${MODEL_CODE_PRE}(?:${src})${MODEL_WORD_END}`;
 const modelNum = (src) => `${MODEL_CODE_PRE}(?:${src})${MODEL_CODE_END}`;
 const bmwSeries = (n) => `(?:rada|serie)\\s?${n}${MODEL_CODE_END}`;
 
+// Samotná zkratka (např. IS nebo ML) vyžaduje značku přímo před kódem.
+// Číselné varianty fungují i na začátku nadpisu bez značky.
+const mercedesCode = code => modelCode("(?:mercedes(?:[ -]?benz)?|mb)[ -]+" + code);
+const lexusCodes = Object.fromEntries(
+    CAR_DATA.lexus.models.filter(code => code.length === 2).map(code => {
+        const key = code.toLowerCase();
+        return [code, [
+            modelCode("lexus[ -]+" + key),
+            modelCode("(?:lexus[ -]+|^)" + key + "[ -]?\\d{3}(?:h|d|t|e|h\\+)?")
+        ]];
+    })
+);
+
+// Číslo v dotazu na server zůstává stejné. Místně odlišíme rok a delší název.
+const MODEL_CONTEXT_PATTERNS = {
+    "2008": [modelCode("peugeot(?: model)?[ -]+(?:e[ -]?)?2008"), "^e-2008\\b"],
+    "350": [modelNum("350(?![ -]?ohc)" + MODEL_WORD_END)]
+};
+
 const MODEL_ALIASES = {
     // ŠKODA
-    "Octavia": ["octavi[ae]", "oktavi[ae]", "oktavka", "laura", modelCode("1[uz]|5e|o[1-4]")],
+    "Octavia": ["octavi[aei]", "oktavi[aei]", "oktavka", "laura", modelCode("1[uz]|5e|o[1-4]")],
     "Superb": ["superb", modelCode("3[tuv]|s[1-4]")],
     "Fabia": ["fabi[aei]", modelCode("6y|5j|nj|pj|f[1-4]")],
     "Kodiaq": ["kodia[kq]"],
@@ -679,7 +696,7 @@ const MODEL_ALIASES = {
     "GLC": ["glc(?!\\p{L})", modelCode("x25[34]|c25[34]")],
     "GLE": ["gle(?!\\p{L})", modelCode("w16[67]|c292")],
     "GLS": ["gls(?!\\p{L})", modelCode("x16[4-7]")],
-    "ML": [`ml\\s?\\d{2,3}${MODEL_CODE_END}`, modelCode("w16[34]")],
+    "ML": [mercedesCode("ml"), `ml\\s?\\d{2,3}${MODEL_CODE_END}`, modelCode("w16[34]")],
     "SLK": ["slk(?!\\p{L})", "slc(?!\\p{L})", modelCode("r17[012]")],
     "Vito": ["vito", "vita", "mixto", modelCode("w638|w447|w639|1(?:08|10|11|14|15|16|19)\\s?cdi|1(?:08|10)d")],
     // Pozn.: W639 je u Vito i Viana (stejný podvozek) – překryv je záměrný a nelze ho odstranit
@@ -753,7 +770,7 @@ const MODEL_ALIASES = {
     "Megane": ["megan[ae]"],
     "Laguna": ["lagun[au]"],
     "Talisman": ["talisman[a]?"],
-    "Thalia": ["thali[ie]"],
+    "Thalia": ["thali[aei]"],
     "Twingo": ["twing[ao]"],
     "Captur": ["captur[a]?", "kaptur"],
     "Kadjar": ["kadjar[a]?"],
@@ -779,7 +796,7 @@ const MODEL_ALIASES = {
 
     // OPEL (Caravan, Sports Tourer, OPC, Life, Tour, GTS nepřiřazuji – patří více modelům)
     "Astra": ["astr[au]", "gtc", "twintop", "bertone"],
-    "Insignia": ["insigni[ie]", "country\\s?tourer"],
+    "Insignia": ["insigni[aei]", "country\\s?tourer"],
     "Vectra": ["vectr[au]"],
     "Zafira": ["zafir[au]"],
     "Meriva": ["meriv[au]"],
@@ -876,16 +893,7 @@ const MODEL_ALIASES = {
     "Discovery Sport": ["discovery\\s?sport"],
     "Range Rover": ["range\\s?rover(?!\\s?(?:evoque|sport|velar))", "vogue", "autobiography", modelCode("l322|l405|p38")],
 
-    // LEXUS (označení s číslem, aby zkratky nesedly na běžná slova)
-    "IS": [modelNum("is\\s?\\d{3}")],
-    "ES": [modelNum("es\\s?\\d{3}")],
-    "GS": [modelNum("gs\\s?\\d{3}")],
-    "LS": [modelNum("ls\\s?\\d{3}")],
-    "NX": [modelNum("nx\\s?\\d{3}")],
-    "RX": [modelNum("rx\\s?\\d{3}")],
-    "UX": [modelNum("ux\\s?\\d{3}")],
-    "CT": [modelNum("ct\\s?\\d{3}")],
-    "LC": [modelNum("lc\\s?\\d{3}")],
+    ...lexusCodes,
 
     // PORSCHE (987 a 981 sdílí Boxster i Cayman – nepřiřazuji)
     "911": ["911", "carrera", "targa", "gt3", "gt2", modelCode("99[1-7]|964|993")],
@@ -961,7 +969,7 @@ const MODEL_ALIASES = {
     "120": [modelNum("120l?"), "garde"],
     "190": [modelNum("190[de]?(?:\\s?e)?"), modelCode("w201")],
     "Beetle": ["beetle", "brouk"],
-    "LT": [modelCode("lt\\s?(?:28|35|46)")],
+    "LT": [modelCode("(?:vw|volkswagen)[ -]+lt"), modelCode("lt\\s?(?:28|35|46)")],
     "Q4": ["q4(?![\\p{L}\\p{N}])", "q4\\s?e-?tron"],
     "Řada 2": [bmwSeries(2), modelCode("2[1-4]\\d\\s?(?:d|i|xd|ci|tds)"), modelCode("f2[23]|f4[56]|g42|m2")],
     "Řada 4": [bmwSeries(4), modelCode("4[1-4]\\d\\s?(?:d|i|xd|ci)"), modelCode("f3[236]|g2[23]|m4")],
@@ -980,8 +988,8 @@ const MODEL_ALIASES = {
     "GLB": ["glb(?![\\p{L}\\p{N}])", modelCode("x247")],
     "CLK": ["clk(?![\\p{L}\\p{N}])", modelCode("w20[89]|c209")],
     "Třída R": ["trida\\s?r(?![\\p{L}])", "r-?class", modelNum("r\\s?\\d{3}"), modelCode("w251|v251")],
-    "SL": ["sl-?class", modelNum("sl\\s?\\d{3}"), modelCode("r129|r230|r231")],
-    "CL": ["cl-?class", modelNum("cl\\s?\\d{3}"), modelCode("c215|c216")],
+    "SL": [mercedesCode("sl"), "sl-?class", modelNum("sl\\s?\\d{3}"), modelCode("r129|r230|r231")],
+    "CL": [mercedesCode("cl"), "cl-?class", modelNum("cl\\s?\\d{3}"), modelCode("c215|c216")],
     "Ka": ["ka(?![\\p{L}\\p{N}]|\\+)"],
     "H-1": ["h[\\s-]?1(?![\\p{L}\\p{N}])", "starex"],
     "Honda e": ["honda\\s?e(?![\\p{L}\\p{N}])"],

@@ -1,0 +1,102 @@
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const { load, listing } = require("./helpers.cjs");
+const car = load("auto.bazos.cz");
+const moto = load("motorky.bazos.cz");
+
+for (const app of [car, moto]) {
+    const data = vm.runInContext("ACTIVE_DATA", app);
+    const missed = [];
+    const wrong = [];
+    let count = 0;
+    for (const { name, models } of Object.values(data)) {
+        for (const model of models) {
+            const title = name + " " + model;
+            const text = app.normalizeText(title);
+            count++;
+            if (!app.modelMatches(text, model)) missed.push(title);
+            for (const other of models) {
+                if (other !== model && app.modelMatches(text, other)) wrong.push([title, other]);
+            }
+        }
+    }
+    assert.deepEqual(missed, [], "Nerozpoznané názvy z databáze");
+    assert.deepEqual(wrong, [], "Záměny modelů stejné značky");
+    console.log("OK – " + count + " dvojic pro " + app.window.location.hostname);
+}
+
+const examples = [
+    ["vw", "LT", "VW LT"],
+    ["vw", "LT", "Volkswagen LT35"],
+    ["mercedes", "SL", "Mercedes SL"],
+    ["mercedes", "ML", "MB ML 320 CDI"],
+    ["mercedes", "CL", "Mercedes-Benz CL500"],
+    ["mercedes", "Třída E", "Mercedes E 320"],
+    ["bmw", "Řada 3", "BMW 320d"],
+    ["lexus", "RX", "Lexus RX450h"],
+    ["lexus", "IS", "Lexus IS 300h"],
+    ["lexus", "IS", "IS300h"],
+    ["renault", "Thalia", "Renault Thalie"],
+    ["opel", "Insignia", "Prodám Opel Insignii"],
+    ["peugeot", "308", "Peugeot 308 r.v. 2008"],
+    ["peugeot", "308", "Peugeot 308 2008"],
+    ["peugeot", "2008", "Peugeot 2008 1.2 PureTech"],
+    ["peugeot", "2008", "Peugeot e-2008, 2021"],
+    ["skoda", "Octavia", "Škoda Oktávka, výměna oleje"],
+    ["skoda", "Octavia", "Vyměním Octavii za Superb"],
+    ["skoda", "Octavia", "Octavia, přidám kola na Superb"],
+    ["vw", "LT", "Chevrolet Cruze LT", false],
+    ["lexus", "IS", "Lexus RX, this is a car", false],
+    ["lexus", "RX", "Mazda RX-8", false],
+    ["lexus", "GS", "BMW GS 1200", false],
+    ["mercedes", "SL", "Mercedes SLK", false],
+    ["mercedes", "CL", "Mercedes CLA", false],
+    ["mercedes", "ML", "Mercedes C 220, olej 500 ml", false],
+    ["peugeot", "2008", "Peugeot 308 r.v. 2008", false],
+    ["peugeot", "2008", "Peugeot 308 2008", false],
+    ["peugeot", "2008", "Peugeot 308 model 2008", false],
+    ["peugeot", "308", "Peugeot 207, najeto 308 000 km", false],
+    ["peugeot", "2008", "Peugeot 207, první registrace 05/2008", false],
+    ["peugeot", "2008", "Peugeot 308, rok výroby 2008", false],
+    ["skoda", "Octavia", "Superb, výměna za Octavii", false],
+    ["skoda", "Octavia", "Fabia, vyměním za Octavia III", false],
+    ["skoda", "Octavia", "Kola, pasuje na Škoda Octavia", false],
+    ["skoda", "Octavia", "Náhradní díly na Octavia", false],
+    ["skoda", "Octavia", "Superb, kompatibilní s Octavia", false],
+    ["audi", "A1", "Audi A100", false],
+    ["kia", "Soul", "Kia e-Soul", false],
+    ["ford", "Ka", "Ford Ka+", false]
+];
+for (const [brand, model, title, expected = true] of examples) {
+    assert.equal(car.evaluateSingleAd(listing(title), { brand, model }, [], []), expected, title + " / " + model);
+}
+for (const title of ["Yamaha MT-07", "Yamaha MT07", "Yamaha MT 07"]) {
+    assert.equal(moto.evaluateSingleAd(listing(title), { brand: "yamaha", model: "MT-07" }, [], []), true);
+}
+assert.equal(moto.evaluateSingleAd(listing("Yamaha MT-09", "Výměna za MT-07"), { model: "MT-07" }, [], []), false);
+assert.equal(moto.analyzeAdText("MT-09, výměna za MT-07").ccm, 889);
+
+// Spuštění skutečné obsluhy tlačítka se simulovanou navigací, bez požadavků na Bazoš.
+function search(app, brand, model) {
+    let submit;
+    app.document.getElementById = id => ({
+        reportValidity: () => true,
+        addEventListener(event, fn) { if (id === "bss-submit") submit = fn; }
+    });
+    app.getFormFilters = () => ({ brand, model });
+    app.localStorage = app.sessionStorage = { setItem() {} };
+    app.URLSearchParams = URLSearchParams;
+    app.window.location.href = "";
+    app.setupButtons();
+    submit();
+    return app.window.location.href;
+}
+assert.equal(search(car, "renault", "Thalia"), "https://auto.bazos.cz/renault/");
+assert.equal(search(car, "mercedes", "Třída E"), "https://auto.bazos.cz/mercedes/");
+assert.match(search(car, "lexus", "IS"), /hledat=Lexus&/);
+assert.match(search(moto, "yamaha", "MT-07"), /hledat=Yamaha\+MT-07&/);
+assert.match(search(moto, "honda", "CB 500"), /hledat=Honda\+CB\+500&/);
+assert.match(search(moto, "jawa", "350"), /hledat=Jawa\+350&/);
+assert.match(search(car, "peugeot", "2008"), /hledat=2008&/);
+assert.match(search(car, "peugeot", "308"), /hledat=308&/);
+console.log("OK – alternativní názvy, výměny, díly a vyhledávací adresy.");
