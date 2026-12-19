@@ -119,8 +119,8 @@ function hasActiveClientFilters(filters) {
         filters.fuel ||
         filters.ccmMin ||
         filters.ccmMax ||
-        filters.powerMin ||
-        filters.powerMax ||
+        filters.powerMin != null ||
+        filters.powerMax != null ||
         filters.yearMin ||
         filters.yearMax ||
         filters.kmMax != null ||
@@ -218,8 +218,8 @@ function initSmartSearch() {
       <div class="bss-field">
         <label>Výkon (kW)</label>
         <div class="bss-range">
-          <input type="number" id="bss-power-min" placeholder="Od" min="0">
-          <input type="number" id="bss-power-max" placeholder="${IS_MOTO ? "Do (např. 35 pro A2)" : "Do"}" min="0">
+          <input type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" id="bss-power-min" placeholder="Od">
+          <input type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" id="bss-power-max" placeholder="Do">
         </div>
       </div>
 
@@ -649,8 +649,8 @@ function getFormFilters() {
         fuel: fuelEl ? fuelEl.value : "",
         ccmMin: ccmMinEl ? parseInt(ccmMinEl.value, 10) || null : null,
         ccmMax: ccmMaxEl ? parseInt(ccmMaxEl.value, 10) || null : null,
-        powerMin: parseInt(document.getElementById("bss-power-min").value, 10) || null,
-        powerMax: parseInt(document.getElementById("bss-power-max").value, 10) || null,
+        powerMin: parsePowerLimit(document.getElementById("bss-power-min").value),
+        powerMax: parsePowerLimit(document.getElementById("bss-power-max").value),
         yearMin: yearMin,
         yearMax: yearMax,
         kmMax: parseKmLimit(document.getElementById("bss-km-max").value),
@@ -680,8 +680,8 @@ function restoreSavedFilters() {
             document.getElementById("bss-ccm-max").value = filters.ccmMax || "";
         }
 
-        document.getElementById("bss-power-min").value = filters.powerMin || "";
-        document.getElementById("bss-power-max").value = filters.powerMax || "";
+        document.getElementById("bss-power-min").value = filters.powerMin ?? "";
+        document.getElementById("bss-power-max").value = filters.powerMax ?? "";
 
         const yMin = filters.yearMin ? clampYear(filters.yearMin) : SLIDER_MIN_YEAR;
         const yMax = filters.yearMax ? clampYear(filters.yearMax) : MAX_YEAR;
@@ -719,6 +719,8 @@ function setupButtons() {
     const baseDomain = IS_MOTO ? "https://motorky.bazos.cz" : "https://auto.bazos.cz";
 
     document.getElementById("bss-submit").addEventListener("click", () => {
+        if (!document.getElementById("bss-power-min").reportValidity() ||
+            !document.getElementById("bss-power-max").reportValidity()) return;
         const filters = getFormFilters();
         localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...filters, separateFuels: true }));
 
@@ -984,6 +986,66 @@ function detectFuels(normalized, title) {
     return combineFuels(explicit, combineFuels(heading, body));
 }
 
+// PS a české „koně“ jsou metrické, HP značí mechanickou koňskou sílu.
+const KW_PER_UNIT = { kw: 1, ps: 0.73549875, koni: 0.73549875, hp: 0.7456998715822702 };
+
+function parsePowerLimit(value) {
+    if (!/^\d+(?:[.,]\d+)?$/.test(value)) return null;
+    const number = Number(value.replace(",", "."));
+    return Number.isFinite(number) ? number : null;
+}
+
+// V rámci stejného zdroje má přímý údaj v kW přednost před přepočtem.
+function preferredPower(first, second) {
+    if (!first || (second?.unit === "kw" && first.unit !== "kw")) return second;
+    return first;
+}
+
+function selectPower(power) {
+    const selected = power.seller ?? power.stated ?? power.tp;
+    return { power, powerKw: selected?.kw ?? null };
+}
+
+function detectPower(text) {
+    const pattern = /(?<!\d)(?<!\d[.,])(\d{1,4}(?:[.,]\d+)?)\s*(kw|ps|hp|koni)(?![a-z0-9])/g;
+    const tp = /(?:\b(?:v|dle|podle|ve)\s+)?\b(?:tp|technickem prukazu|technicaku|papirech)\s*[:=-]?\s*$/;
+    const seller = /\b(?:otevren[ayo]?|odskrcen[ayo]?|omezen[ayo]?|skrcen[ayo]?|realne|skutecny vykon|aktualne|po uprave|ve skutecnosti)(?:\s+na)?\s*[:=-]?\s*$/;
+    const power = {};
+    let previousEnd = 0;
+    let previousRole = null;
+    for (const match of text.matchAll(pattern)) {
+        const value = Number(match[1].replace(",", "."));
+        const unit = match[2];
+        const before = text.slice(previousEnd, match.index);
+        previousEnd = match.index + match[0].length;
+        const after = text.slice(previousEnd);
+        if (unit === "kw") {
+            if (value < (IS_MOTO ? 4 : 25) || value > 800) continue;
+        } else if (value < (IS_MOTO ? 5 : 35) || value > 1000) continue;
+
+        let role = "stated";
+        if (seller.test(before)) role = "seller";
+        else if (tp.test(before) || /^\s*\(?v\s+tp\b(?!\s*[:=-]?\s*\d)/.test(after)) role = "tp";
+        // „V TP 35 kW (48 PS)“ popisuje jediný výkon ve dvou jednotkách.
+        else if (previousRole && /^\s*[(=/]\s*$/.test(before) && power[previousRole].unit !== unit) {
+            role = previousRole;
+        }
+        const reading = { value, unit, kw: value * KW_PER_UNIT[unit] };
+        power[role] = preferredPower(power[role], reading);
+        previousRole = role;
+    }
+    return selectPower(power);
+}
+
+function mergePower(list, detail) {
+    const power = {};
+    for (const role of ["tp", "seller", "stated"]) {
+        const reading = preferredPower(detail[role], list[role]);
+        if (reading) power[role] = reading;
+    }
+    return selectPower(power);
+}
+
 // Extrakce výkonu, paliva, roku výroby, nájezdu (km) a objemu (ccm) z textu inzerátu
 function analyzeAdText(text, titleText = "") {
     // Odstraníme datum vložení inzerátu, např. "[29.10. 2026]", aby nepletlo rok výroby
@@ -992,34 +1054,9 @@ function analyzeAdText(text, titleText = "") {
     const cleanTitle = stripDate(titleText);
     const normalized = normalizeText(cleanText);
 
-    let powerKw = null;
+    const { power, powerKw } = detectPower(normalized);
     let ccm = null;
     let ccmInferred = false;
-    let match;
-
-    // 1. Výkon v kW – podporuje desetinná čísla ("33,5kW", "33.4 kW") a slepený text
-    const kwRegex = /(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*kw(?![\p{L}\p{N}])/giu;
-    const minKw = IS_MOTO ? 4 : 25;
-    while ((match = kwRegex.exec(cleanText)) !== null) {
-        const val = Math.round(parseFloat(match[1].replace(",", ".")));
-        if (val >= minKw && val <= 800) {
-            powerKw = val;
-            break;
-        }
-    }
-
-    // 2. Výkon v koních / PS (pokud nejsou uvedena kW)
-    if (!powerKw) {
-        const hpRegex = /(?<![\d.,])(\d{1,3}(?:[.,]\d{1,2})?)\s*(ps|kon[ií]|koni|hp)(?![\p{L}\p{N}])/giu;
-        const minHp = IS_MOTO ? 5 : 35;
-        while ((match = hpRegex.exec(cleanText)) !== null) {
-            const hp = parseFloat(match[1].replace(",", "."));
-            if (hp >= minHp && hp <= 1000) {
-                powerKw = Math.round(hp * 0.7355);
-                break;
-            }
-        }
-    }
 
     // 3. Rok výroby
     const yearInfo = detectYears(normalized, normalizeText(cleanTitle));
@@ -1050,7 +1087,7 @@ function analyzeAdText(text, titleText = "") {
     const fuels = detectFuels(normalized, normalizeText(cleanTitle));
 
     const classification = classifyAd(normalized, cleanTitle, year, mileageKm, powerKw);
-    return { powerKw, ...yearInfo, mileage, mileageKm, ccm, ccmInferred, ...fuels, classification };
+    return { power, powerKw, ...yearInfo, mileage, mileageKm, ccm, ccmInferred, ...fuels, classification };
 }
 
 // Najde objem motoru podle názvu modelu v už normalizovaném textu inzerátu
@@ -1089,12 +1126,12 @@ function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
     }
 
     // 2. Výkon (kW)
-    if (matches && (filters.powerMin || filters.powerMax)) {
+    if (matches && (filters.powerMin != null || filters.powerMax != null)) {
         if (adStats.powerKw === null) {
             if (!filters.includeUnknown) matches = false;
         } else {
-            if (filters.powerMin && adStats.powerKw < filters.powerMin) matches = false;
-            if (filters.powerMax && adStats.powerKw > filters.powerMax) matches = false;
+            if (filters.powerMin != null && adStats.powerKw < filters.powerMin) matches = false;
+            if (filters.powerMax != null && adStats.powerKw > filters.powerMax) matches = false;
         }
     }
 
@@ -1352,7 +1389,16 @@ function buildBadges(stats, vin = null) {
             .map(key => `${YEAR_LABELS[key]}: ${stats.years[key]}`);
         add("bss-tag-year", `📅 ${prefix}${stats.year}`, details.join("\n"));
     }
-    if (stats.powerKw !== null) add("bss-tag-power", `⚡ ${stats.powerKw} kW`);
+    if (stats.powerKw !== null) {
+        const { seller, stated, tp } = stats.power;
+        const reading = seller ?? stated ?? tp;
+        const format = item => item.kw.toLocaleString("cs-CZ", { maximumFractionDigits: 2 }) + " kW";
+        const label = reading === tp ? "TP " : seller ? "Prodejce " : "";
+        const extra = tp && reading !== tp ? ` · TP ${format(tp)}` : "";
+        const original = reading.unit === "koni" ? "koní" : reading.unit.toUpperCase();
+        const title = `Výkon použitý pro filtr: ${reading.value.toLocaleString("cs-CZ")} ${original}`;
+        add("bss-tag-power", `⚡ ${label}${format(reading)}${extra}`, title);
+    }
     if (stats.ccm !== null) {
         add(
             "bss-tag-ccm",
@@ -1487,7 +1533,7 @@ function mergeStats(listStats, detailStats) {
         ? listStats.mileage : detailStats.mileage;
     const pick = (key) => (detailStats[key] !== null ? detailStats[key] : listStats[key]);
     return {
-        powerKw: pick("powerKw"),
+        ...mergePower(listStats.power, detailStats.power),
         ...selectYear({ ...listStats.years, ...detailStats.years }),
         mileage,
         mileageKm: mileage?.min ?? null,

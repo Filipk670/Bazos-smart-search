@@ -7,7 +7,7 @@ Chytré filtrování pro český Bazoš (`auto.bazos.cz` a `motorky.bazos.cz`). 
 ## Hlavní funkce
 <img width="747" height="196" alt="Snímek obrazovky 2026-10-30 170125" src="https://github.com/user-attachments/assets/830201dd-867d-410f-925f-569a6b2d894c" />
 
-*   **Pokročilé filtry:** Filtrování podle výkonu (kW/PS), roku výroby, maximálního nájezdu, objemu motoru (ccm) a přesného modelu.
+*   **Pokročilé filtry:** Filtrování podle výkonu (kW/PS/HP), roku výroby, maximálního nájezdu, objemu motoru (ccm) a přesného modelu.
 *   **Chytrá extrakce dat:** Skript čte texty inzerátů a automaticky z nich vytahuje skryté parametry, které Bazoš normálně neumí filtrovat. Zvládá přečíst i české patvary jako `najeto 185tkm` nebo `396xxx`.
 *   **Vizuální štítky:** Ke každému inzerátu rovnou přidává barevné štítky s palivem, rokem a výkonem.
 *   **Auto-Fetch (Nekonečné načítání):** Pokud tvému přísnému filtru vyhovují na první stránce jen 2 auta, addon sám na pozadí bleskově projde další stránky Bazoše a dosype ti na obrazovku další vyhovující inzeráty.
@@ -37,16 +37,19 @@ Jelikož rozšíření zatím není v oficiálním obchodu Chrome Web Store, ins
 
 ## Testy
 
-Testy vyžadují Node.js a fungují bez připojení k Bazoši i bez instalace balíčků. Z kořenové složky projektu spusťte oba příkazy.
+Testy vyžadují Node.js a fungují bez připojení k Bazoši i bez instalace balíčků. Z kořenové složky projektu spusťte následující příkazy.
 
 ```sh
 node tests/classification.cjs
 node tests/mileage.cjs
 node tests/year.cjs
 node tests/fuel.cjs
+node tests/power.cjs
 ```
 
 U neúplného nájezdu jako `396xxx` se zobrazí rozsah ≈ 396 000–396 999 km. Pokud limit leží uvnitř rozsahu a část možných hodnot ho překračuje, inzerát se zobrazí jen při zapnuté volbě pro chybějící údaje a nejistý nájezd. Zápisy jako `185k` bez jednotky vyžadují souvislost s nájezdem, aby se nezaměnily s cenou.
+
+Výkon lze zadat s desetinnou čárkou i tečkou. Filtr porovnává nezaokrouhlené hodnoty. PS a „koně“ chápe jako metrické koňské síly, HP jako mechanické. Při zápisu „v TP 35 kW, otevřená na 55 kW“ zobrazí oba údaje a filtruje podle výkonu uváděného prodejcem (55 kW).
 
 ## 📄 Licence
 
