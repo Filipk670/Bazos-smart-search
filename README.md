@@ -23,6 +23,10 @@ Základní údaje a lokalitu nastavíte přímo v panelu. V části **Pokročil�
 
 Štítky ukazují použité filtry. Rozepsané změny potvrďte tlačítkem **Filtrovat inzeráty** nebo zrušte přes **Vrátit změny**. Poté můžete jednotlivé filtry rovnou odebrat křížkem. Odebráním značky zrušíte také její model. **Vymazat filtry i lokalitu** vrátí výchozí nastavení a otevře úvodní stránku daného webu.
 
+### Rok a cena
+
+Prázdná pole znamenají „Bez omezení“. Posuvník roku začíná rokem 1999, ručně lze zadat rok od 1970. Posuvník ceny končí na 1 000 000 Kč nebo 40 000 €. Vyšší i přesnější částku lze napsat přímo do pole, například `1 250 000`. Pohyb jezdce mění jen příslušnou hranici. Pokud je hodnota „Od“ vyšší než „Do“, panel před hledáním upozorní na chybu.
+
 ### Přesnost hledání
 
 V **Pokročilých filtrech** si vyberte, jak zacházet s nejistým výkonem, rokem, nájezdem, palivem nebo objemem motoru.

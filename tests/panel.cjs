@@ -21,6 +21,46 @@ async function testPanel() {
     check(el(IS_MOTO ? "ccm-min" : "fuel"), "pole pro daný web");
     const native = document.querySelector('[name="hlokalita"]');
     check(native.hidden && el("radius").value === "35", "skrytý formulář Bazoše");
+    for (const key of ["year", "price"]) {
+        check(el(key + "-label").textContent === "Bez omezení", "výchozí rozsah " + key);
+        check(!el(key + "-from").value && !el(key + "-to").value, "prázdné meze");
+    }
+    edit("year-from", "1985");
+    edit("price-to", "1 25 000");
+    el("submit").click();
+    check(el("price-to").validity.patternMismatch && !localStorage.getItem(STORAGE_KEY), "chybné skupiny číslic");
+    edit("price-to", "1 250 000");
+    edit("price-from", "123\u00a0456");
+    edit("year-max", "2020");
+    edit("power-min", "35,4");
+    const precise = getFormFilters();
+    check(precise.priceMin === "123456" && precise.priceMax === "1250000", "přesné ceny po změně roku");
+    check(precise.yearMin === 1985 && precise.yearMax === 2020 && precise.powerMin === 35.4, "rok a výkon");
+    el("submit").click();
+    check(testLocation.searchParams.get("cenaod") === "123456" &&
+        testLocation.searchParams.get("cenado") === "1250000", "přesné ceny v URL");
+    edit("price-min", "250");
+    check(getFormFilters().yearMin === 1985 && getFormFilters().priceMax === "1250000", "nezávislost jezdců");
+    edit("year-from", "");
+    edit("price-to", "");
+    edit("power-min", "");
+    restoreSavedFilters();
+    check(JSON.stringify(getFormFilters()) === JSON.stringify(precise), "obnovení přesných mezí");
+    testLocation.search = "";
+    sessionStorage.removeItem(AUTOFETCH_KEY);
+    localStorage.removeItem(STORAGE_KEY);
+    el("undo").click();
+    for (const key of ["year", "price", "power", ...(IS_MOTO ? ["ccm"] : [])]) {
+        const slider = key === "year" || key === "price";
+        const from = key + (slider ? "-from" : "-min"), to = key + (slider ? "-to" : "-max");
+        edit(from, "2020");
+        edit(to, "2010");
+        el("submit").click();
+        check(el(to).validity.customError && !localStorage.getItem(STORAGE_KEY), "obrácené meze " + key);
+        edit(to, "2020");
+        check(el(to).validity.valid, "shodné meze " + key);
+        el("undo").click();
+    }
     const sample = IS_SK ? "81109" : "78701";
     const town = IS_SK ? "Bratislava" : "Šumperk";
     window.fetch = async (url, opts) => ({

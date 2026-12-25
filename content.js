@@ -340,11 +340,11 @@ function initSmartSearch() {
       <div class="bss-field">
         <div class="bss-label-row">
           <label>Rok výroby</label>
-          <span id="bss-year-label" class="bss-range-value">${SLIDER_MIN_YEAR} – ${MAX_YEAR}</span>
+          <span id="bss-year-label" class="bss-range-value">Bez omezení</span>
         </div>
         <div class="bss-range">
-          <input type="number" id="bss-year-from" placeholder="Od" min="1" step="1">
-          <input type="number" id="bss-year-to" placeholder="Do" min="1" step="1">
+          <input type="number" id="bss-year-from" aria-label="Rok výroby od" placeholder="Od" min="${MIN_YEAR}" max="${MAX_YEAR}" step="1">
+          <input type="number" id="bss-year-to" aria-label="Rok výroby do" placeholder="Do" min="${MIN_YEAR}" max="${MAX_YEAR}" step="1">
         </div>
         <div class="bss-dual-slider">
           <div class="bss-slider-track">
@@ -353,6 +353,7 @@ function initSmartSearch() {
           <input type="range" id="bss-year-min" min="${SLIDER_MIN_YEAR}" max="${MAX_YEAR}" value="${SLIDER_MIN_YEAR}" step="1">
           <input type="range" id="bss-year-max" min="${SLIDER_MIN_YEAR}" max="${MAX_YEAR}" value="${MAX_YEAR}" step="1">
         </div>
+        <small class="bss-range-hint">Posuvník od ${SLIDER_MIN_YEAR}. Ručně od ${MIN_YEAR}.</small>
       </div>
 
       <div class="bss-field">
@@ -378,8 +379,8 @@ function initSmartSearch() {
           <span id="bss-price-label" class="bss-range-value"></span>
         </div>
         <div class="bss-range">
-          <input type="number" id="bss-price-from" placeholder="Od (${PRICE_UNIT})" min="0">
-          <input type="number" id="bss-price-to" placeholder="Do (${PRICE_UNIT})" min="1">
+          <input type="text" inputmode="numeric" id="bss-price-from" aria-label="Cena od" placeholder="Od (${PRICE_UNIT})" pattern="[0-9]+|[0-9]{1,3}(?:[   ][0-9]{3})+" title="Celá cena, například 125 000">
+          <input type="text" inputmode="numeric" id="bss-price-to" aria-label="Cena do" placeholder="Do (${PRICE_UNIT})" pattern="[0-9]+|[0-9]{1,3}(?:[   ][0-9]{3})+" title="Celá cena, například 125 000">
         </div>
         <div class="bss-dual-slider">
           <div class="bss-slider-track">
@@ -388,6 +389,7 @@ function initSmartSearch() {
           <input type="range" id="bss-price-min" min="0" max="1000" value="0" step="1">
           <input type="range" id="bss-price-max" min="0" max="1000" value="1000" step="1">
         </div>
+        <small class="bss-range-hint">Posuvník do ${MAX_PRICE.toLocaleString("cs-CZ")}. Vyšší cenu zadejte ručně.</small>
       </div>
 
       <div class="bss-location">
@@ -584,20 +586,7 @@ function clampYear(v) {
     return Math.max(SLIDER_MIN_YEAR, Math.min(MAX_YEAR, v));
 }
 
-// Nastaví číselné pole: buď zobrazenou hodnotu z posuvníku, nebo ručně zadanou (označí se jako "typed")
-function setTypedField(id, displayValue, typedValue) {
-    const el = document.getElementById(id);
-    if (!el) return;
-    if (typedValue !== null && typedValue !== undefined && typedValue !== "") {
-        el.value = typedValue;
-        el.dataset.typed = "1";
-    } else {
-        el.value = displayValue;
-        el.dataset.typed = "";
-    }
-}
-
-// Formát tisíců s mezerou: 100000 -> "100 000"
+// Formát tisíců s mezerou: 100000 -> 100 000
 function formatKm(n) {
     return Number.isFinite(n) ? String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ") : "";
 }
@@ -642,170 +631,67 @@ function setupKmPicker() {
     });
 }
 
+// Přesné meze drží vstupní pole. Jezdce jen zobrazují nejbližší dostupnou polohu.
 function setupSliders() {
-    const yearMinInput = document.getElementById("bss-year-min");
-    const yearMaxInput = document.getElementById("bss-year-max");
-    const priceMinInput = document.getElementById("bss-price-min");
-    const priceMaxInput = document.getElementById("bss-price-max");
-    const yearFromEl = document.getElementById("bss-year-from");
-    const yearToEl = document.getElementById("bss-year-to");
-    const priceFromEl = document.getElementById("bss-price-from");
-    const priceToEl = document.getElementById("bss-price-to");
-
-    // Posuvníky: při pohybu se ručně zadané hodnoty nahradí hodnotami z posuvníku
-    yearMinInput.addEventListener("input", () => {
-        if (parseInt(yearMinInput.value, 10) > parseInt(yearMaxInput.value, 10)) {
-            yearMinInput.value = yearMaxInput.value;
+    for (const key of ["year", "price"]) {
+        for (const lower of [true, false]) {
+            const slider = document.getElementById("bss-" + key + (lower ? "-min" : "-max"));
+            const field = document.getElementById("bss-" + key + (lower ? "-from" : "-to"));
+            slider.addEventListener("input", () => {
+                const pos = Number(slider.value);
+                const value = key === "price" ? sliderToPrice(pos) : pos;
+                const edge = lower ? (key === "year" ? SLIDER_MIN_YEAR : 0) : (key === "year" ? MAX_YEAR : MAX_PRICE);
+                field.value = value === edge ? "" : String(value);
+                updateSlidersUI();
+            });
+            field.addEventListener("input", updateSlidersUI);
+            field.addEventListener("change", updateSlidersUI);
         }
-        updateSlidersUI();
-    });
-
-    yearMaxInput.addEventListener("input", () => {
-        if (parseInt(yearMaxInput.value, 10) < parseInt(yearMinInput.value, 10)) {
-            yearMaxInput.value = yearMinInput.value;
-        }
-        updateSlidersUI();
-    });
-
-    priceMinInput.addEventListener("input", () => {
-        if (parseInt(priceMinInput.value, 10) > parseInt(priceMaxInput.value, 10)) {
-            priceMinInput.value = priceMaxInput.value;
-        }
-        updateSlidersUI();
-    });
-
-    priceMaxInput.addEventListener("input", () => {
-        if (parseInt(priceMaxInput.value, 10) < parseInt(priceMinInput.value, 10)) {
-            priceMaxInput.value = priceMinInput.value;
-        }
-        updateSlidersUI();
-    });
-
-    // Ručně zadaný rok: může být mimo rozsah posuvníku, posuvník se nastaví na nejbližší hodnotu
-    yearFromEl.addEventListener("change", () => {
-        const raw = parseInt(yearFromEl.value, 10);
-        if (!(raw > 0)) {
-            yearFromEl.value = yearMinInput.value;
-            yearFromEl.dataset.typed = "";
-            updateSlidersUI(false);
-            return;
-        }
-        const pos = clampYear(raw);
-        yearMinInput.value = pos;
-        if (pos > parseInt(yearMaxInput.value, 10)) yearMaxInput.value = pos;
-        yearFromEl.dataset.typed = "1";
-        updateSlidersUI(false);
-    });
-
-    yearToEl.addEventListener("change", () => {
-        const raw = parseInt(yearToEl.value, 10);
-        if (!(raw > 0)) {
-            yearToEl.value = yearMaxInput.value;
-            yearToEl.dataset.typed = "";
-            updateSlidersUI(false);
-            return;
-        }
-        const pos = clampYear(raw);
-        yearMaxInput.value = pos;
-        if (pos < parseInt(yearMinInput.value, 10)) yearMinInput.value = pos;
-        yearToEl.dataset.typed = "1";
-        updateSlidersUI(false);
-    });
-
-    // Ručně zadaná cena: může být i nad 1 000 000 Kč (posuvník se nastaví na krajní hodnotu)
-    priceFromEl.addEventListener("change", () => {
-        const raw = parseInt(priceFromEl.value, 10);
-        if (!(raw > 0)) {
-            priceFromEl.value = sliderToPrice(priceMinInput.value);
-            priceFromEl.dataset.typed = "";
-            updateSlidersUI(false);
-            return;
-        }
-        const pos = priceToSlider(raw);
-        priceMinInput.value = pos;
-        if (pos > parseInt(priceMaxInput.value, 10)) priceMaxInput.value = pos;
-        priceFromEl.dataset.typed = "1";
-        updateSlidersUI(false);
-    });
-
-    priceToEl.addEventListener("change", () => {
-        const raw = parseInt(priceToEl.value, 10);
-        if (!(raw > 0)) {
-            priceToEl.value = sliderToPrice(priceMaxInput.value);
-            priceToEl.dataset.typed = "";
-            updateSlidersUI(false);
-            return;
-        }
-        const pos = priceToSlider(raw);
-        priceMaxInput.value = pos;
-        if (pos < parseInt(priceMinInput.value, 10)) priceMinInput.value = pos;
-        priceToEl.dataset.typed = "1";
-        updateSlidersUI(false);
-    });
-
+    }
     updateSlidersUI();
 }
 
-// syncNumbers = true: číselná pole se přepíšou hodnotami z posuvníku (ruční zadání se zruší)
-function updateSlidersUI(syncNumbers = true) {
-    // 1. Rok výroby
-    const yearMinEl = document.getElementById("bss-year-min");
-    const yearMaxEl = document.getElementById("bss-year-max");
-    const yearLabel = document.getElementById("bss-year-label");
-    const yearFill = document.getElementById("bss-year-fill");
-    const yearFromEl = document.getElementById("bss-year-from");
-    const yearToEl = document.getElementById("bss-year-to");
+function priceDigits(value) {
+    return value.replace(/\s/g, "");
+}
 
-    if (yearMinEl && yearMaxEl) {
-        const yMin = parseInt(yearMinEl.value, 10);
-        const yMax = parseInt(yearMaxEl.value, 10);
-        const span = MAX_YEAR - SLIDER_MIN_YEAR;
-        const leftPct = ((yMin - SLIDER_MIN_YEAR) / span) * 100;
-        const rightPct = ((yMax - SLIDER_MIN_YEAR) / span) * 100;
+function updateSlidersUI() {
+    for (const key of ["year", "price"]) {
+        const get = suffix => document.getElementById("bss-" + key + "-" + suffix);
+        const price = key === "price";
+        const min = get("min"), max = get("max");
+        const read = field => {
+            const digits = price ? priceDigits(field.value) : field.value;
+            return /^\d+$/.test(digits) ? Number(digits) : null;
+        };
+        const from = read(get("from")), to = read(get("to"));
+        const position = price ? priceToSlider : clampYear;
+        min.value = from === null ? min.min : position(from);
+        max.value = to === null ? max.max : position(to);
+        const pct = slider => 100 * (slider.valueAsNumber - Number(slider.min)) / (slider.max - slider.min);
+        const left = pct(min), right = pct(max);
+        get("fill").style.left = left + "%";
+        get("fill").style.width = Math.max(0, right - left) + "%";
+        min.style.zIndex = left > 95 ? "3" : "2";
 
-        yearFill.style.left = `${leftPct}%`;
-        yearFill.style.width = `${rightPct - leftPct}%`;
-
-        const effFrom = yearFromEl.dataset.typed === "1" ? parseInt(yearFromEl.value, 10) : yMin;
-        const effTo = yearToEl.dataset.typed === "1" ? parseInt(yearToEl.value, 10) : yMax;
-        yearLabel.textContent = `${effFrom} – ${effTo}`;
-        yearMinEl.style.zIndex = yMin > MAX_YEAR - 2 ? "3" : "2";
-
-        if (syncNumbers) {
-            setTypedField("bss-year-from", yMin, null);
-            setTypedField("bss-year-to", yMax, null);
-        }
+        const format = price ? formatPriceLabel : String;
+        get("label").textContent = from === null && to === null ? "Bez omezení"
+            : from === null ? "Do " + format(to)
+            : to === null ? "Od " + format(from)
+            : format(from) + " – " + format(to);
     }
+}
 
-    // 2. Cena
-    const priceMinEl = document.getElementById("bss-price-min");
-    const priceMaxEl = document.getElementById("bss-price-max");
-    const priceLabel = document.getElementById("bss-price-label");
-    const priceFill = document.getElementById("bss-price-fill");
-    const priceFromEl = document.getElementById("bss-price-from");
-    const priceToEl = document.getElementById("bss-price-to");
-
-    if (priceMinEl && priceMaxEl) {
-        const sMin = parseInt(priceMinEl.value, 10);
-        const sMax = parseInt(priceMaxEl.value, 10);
-        const pMin = sliderToPrice(sMin);
-        const pMax = sliderToPrice(sMax);
-
-        const leftPct = (sMin / 1000) * 100;
-        const rightPct = (sMax / 1000) * 100;
-
-        priceFill.style.left = `${leftPct}%`;
-        priceFill.style.width = `${rightPct - leftPct}%`;
-
-        const effPMin = priceFromEl.dataset.typed === "1" ? parseInt(priceFromEl.value, 10) : pMin;
-        const effPMax = priceToEl.dataset.typed === "1" ? parseInt(priceToEl.value, 10) : pMax;
-        priceLabel.textContent = `${formatPriceLabel(effPMin)} – ${formatPriceLabel(effPMax)}`;
-        priceMinEl.style.zIndex = sMin > 950 ? "3" : "2";
-
-        if (syncNumbers) {
-            setTypedField("bss-price-from", pMin, null);
-            setTypedField("bss-price-to", pMax, null);
-        }
+function validateRanges(filters) {
+    for (const [prefix, label, end] of [
+        ["year", "Rok výroby", "to"], ["price", "Cena", "to"],
+        ["power", "Výkon", "max"], ["ccm", "Objem", "max"]
+    ]) {
+        const field = document.getElementById("bss-" + prefix + "-" + end);
+        if (!field) continue;
+        const min = filters[prefix + "Min"], max = filters[prefix + "Max"];
+        const reversed = min != null && max != null && min !== "" && max !== "" && Number(min) > Number(max);
+        field.setCustomValidity(reversed ? label + " – hodnota „Od“ nesmí být vyšší než „Do“." : "");
     }
 }
 
@@ -813,28 +699,6 @@ function getFormFilters() {
     const fuelEl = document.getElementById("bss-fuel");
     const ccmMinEl = document.getElementById("bss-ccm-min");
     const ccmMaxEl = document.getElementById("bss-ccm-max");
-
-    const yearFromEl = document.getElementById("bss-year-from");
-    const yearToEl = document.getElementById("bss-year-to");
-    const priceFromEl = document.getElementById("bss-price-from");
-    const priceToEl = document.getElementById("bss-price-to");
-
-    // Rok: ručně zadaná hodnota má přednost; posuvník filtruje jen mimo výchozí rozsah
-    const sliderYearMin = parseInt(document.getElementById("bss-year-min").value, 10);
-    const sliderYearMax = parseInt(document.getElementById("bss-year-max").value, 10);
-    const yearMin =
-        yearFromEl.dataset.typed === "1" ? parseInt(yearFromEl.value, 10) : sliderYearMin > SLIDER_MIN_YEAR ? sliderYearMin : null;
-    const yearMax =
-        yearToEl.dataset.typed === "1" ? parseInt(yearToEl.value, 10) : sliderYearMax < MAX_YEAR ? sliderYearMax : null;
-
-    // Cena: stejná logika
-    const sliderPriceMin = sliderToPrice(document.getElementById("bss-price-min").value);
-    const sliderPriceMax = sliderToPrice(document.getElementById("bss-price-max").value);
-    const priceFromTyped = priceFromEl.dataset.typed === "1";
-    const priceToTyped = priceToEl.dataset.typed === "1";
-    const priceMinNum = priceFromTyped ? parseInt(priceFromEl.value, 10) : sliderPriceMin;
-    const priceMaxNum = priceToTyped ? parseInt(priceToEl.value, 10) : sliderPriceMax;
-
     return {
         brand: document.getElementById("bss-brand").value,
         model: document.getElementById("bss-model").value,
@@ -843,11 +707,11 @@ function getFormFilters() {
         ccmMax: ccmMaxEl ? parseInt(ccmMaxEl.value, 10) || null : null,
         powerMin: parsePowerLimit(document.getElementById("bss-power-min").value),
         powerMax: parsePowerLimit(document.getElementById("bss-power-max").value),
-        yearMin: yearMin,
-        yearMax: yearMax,
+        yearMin: Number(document.getElementById("bss-year-from").value) || null,
+        yearMax: Number(document.getElementById("bss-year-to").value) || null,
         kmMax: parseKmLimit(document.getElementById("bss-km-max").value),
-        priceMin: priceFromTyped || sliderPriceMin > 0 ? String(priceMinNum) : "",
-        priceMax: priceToTyped || sliderPriceMax < MAX_PRICE ? String(priceMaxNum) : "",
+        priceMin: priceDigits(document.getElementById("bss-price-from").value),
+        priceMax: priceDigits(document.getElementById("bss-price-to").value),
         keywordsIn: document.getElementById("bss-keywords-in").value,
         keywordsOut: document.getElementById("bss-keywords-out").value,
         keywordMode: document.getElementById("bss-keyword-mode").value === "any" ? "any" : "all",
@@ -888,21 +752,11 @@ function fillFilterForm(filters) {
     document.getElementById("bss-power-min").value = filters.powerMin ?? "";
     document.getElementById("bss-power-max").value = filters.powerMax ?? "";
 
-    const yMin = filters.yearMin ? clampYear(filters.yearMin) : SLIDER_MIN_YEAR;
-    const yMax = filters.yearMax ? clampYear(filters.yearMax) : MAX_YEAR;
-    document.getElementById("bss-year-min").value = yMin;
-    document.getElementById("bss-year-max").value = yMax;
-    setTypedField("bss-year-from", yMin, filters.yearMin || null);
-    setTypedField("bss-year-to", yMax, filters.yearMax || null);
-
+    document.getElementById("bss-year-from").value = filters.yearMin ?? "";
+    document.getElementById("bss-year-to").value = filters.yearMax ?? "";
     document.getElementById("bss-km-max").value = formatKm(filters.kmMax);
-
-    const pMin = filters.priceMin ? priceToSlider(filters.priceMin) : 0;
-    const pMax = filters.priceMax ? priceToSlider(filters.priceMax) : 1000;
-    document.getElementById("bss-price-min").value = pMin;
-    document.getElementById("bss-price-max").value = pMax;
-    setTypedField("bss-price-from", sliderToPrice(pMin), filters.priceMin || null);
-    setTypedField("bss-price-to", sliderToPrice(pMax), filters.priceMax || null);
+    document.getElementById("bss-price-from").value = filters.priceMin ?? "";
+    document.getElementById("bss-price-to").value = filters.priceMax ?? "";
 
     document.getElementById("bss-keywords-in").value = filters.keywordsIn || "";
     document.getElementById("bss-keywords-out").value = filters.keywordsOut || "";
@@ -911,7 +765,7 @@ function fillFilterForm(filters) {
     document.getElementById("bss-hide-parts").checked = filters.hideParts !== false;
     document.getElementById("bss-precision").value = filters.precision || (filters.includeUnknown ? "extended" : "balanced");
 
-    updateSlidersUI(false);
+    updateSlidersUI();
 }
 
 function savedFuel(filters) {
@@ -999,6 +853,7 @@ function setupFilterSummary(panel) {
         radius.disabled = !place.value.trim();
         field("country").disabled = radius.disabled;
         const draft = read();
+        validateRanges(draft);
         const target = siteForPostcode(draft.hlokalita);
         const note = field("site-note");
         note.textContent = target !== IS_SK ? "Po použití se otevře Bazoš." + (target ? "sk" : "cz") + "." : "";
@@ -1062,12 +917,7 @@ function setupFilterSummary(panel) {
         place.dispatchEvent(new Event("input", { bubbles: true }));
     });
     field("undo").addEventListener("click", () => fill(applied));
-    panel.addEventListener("input", event => {
-        if (["bss-year-from", "bss-year-to", "bss-price-from", "bss-price-to"].includes(event.target.id)) {
-            event.target.dataset.typed = "1";
-        }
-        update();
-    });
+    panel.addEventListener("input", update);
     panel.addEventListener("change", update);
     window.addEventListener("pageshow", update);
     apply();
@@ -1075,7 +925,9 @@ function setupFilterSummary(panel) {
         apply, location,
         valid: () => {
             if (place.value && !radius.value) radius.value = "25";
-            return place.reportValidity() && radius.reportValidity();
+            validateRanges(getFormFilters());
+            const invalid = panel.querySelector("input:invalid");
+            return !invalid || invalid.reportValidity();
         }
     };
 }
