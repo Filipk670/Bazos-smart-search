@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Bazoš Smart Search",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Filtry aut a motorek na Bazoš.cz a Bazoš.sk podle lokality, modelu, výkonu, roku výroby, nájezdu, objemu a klíčových slov.",
   "content_scripts": [
     {
