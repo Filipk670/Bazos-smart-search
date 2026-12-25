@@ -46,6 +46,18 @@ for (const host of ["auto.bazos.cz", "motorky.bazos.cz"]) {
 
     app.document.createElement = () => ({ children: [], appendChild(el) { this.children.push(el); } });
     const badge = stats => app.buildBadges(stats).children.find(el => el.className.includes("tag-power"));
+    const title = "Dacia Duster 1.0 TCe 90,67 kW,2021,1.maj - TOP";
+    const description = "Motor 1.0 TCe o výkonu 67 kW (91 koní), manuální převodovka.";
+    const duster = app.analyzeAdText(title + " " + description, title);
+    assert.equal(duster.powerKw, 67);
+    assert.equal(badge(duster).textContent.includes("90"), false);
+    assert.match(badge(duster).textContent, /67 kW/);
+    assert.equal(app.evaluateSingleAd(listing(title, description), { powerMin: 80 }, [], []), false);
+    assert.equal(app.evaluateSingleAd(listing(title, description), { powerMax: 67 }, [], []), true);
+    assert.equal(app.mergeStats(analyze(title), analyze(description)).powerKw, 67);
+    assert.equal(analyze("Výkon 90,67 kW").powerKw, 90.67);
+    assert.equal(analyze("Výkon 90,67 kW, jiná verze 75 kW").powerKw, 90.67);
+    assert.equal(analyze("Výkon 35,025 kW, jiná verze 25 kW").powerKw, 35.025);
     assert.match(badge(analyze("35.4 kW")).textContent, /35,4 kW/);
     assert.match(badge(analyze("100 PS")).textContent, /73,55 kW/);
     assert.match(badge(merged).textContent, /55 kW/);

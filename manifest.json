@@ -1,16 +1,18 @@
 {
   "manifest_version": 3,
   "name": "Bazoš Smart Search",
-  "version": "0.8.0",
-  "description": "Chytré filtrování aut a motorek na Bazoš.cz podle modelu, výkonu, roku výroby, nájezdu, objemu a klíčových slov.",
+  "version": "0.9.0",
+  "description": "Filtry aut a motorek na Bazoš.cz a Bazoš.sk podle lokality, modelu, výkonu, roku výroby, nájezdu, objemu a klíčových slov.",
   "content_scripts": [
     {
       "matches": [
         "*://auto.bazos.cz/*",
-        "*://motorky.bazos.cz/*"
+        "*://motorky.bazos.cz/*",
+        "*://auto.bazos.sk/*",
+        "*://motocykle.bazos.sk/*"
       ],
       "css": ["style.css"],
-      "js": ["data.js", "content.js"],
+      "js": ["data.js", "postal-cz.js", "postal-sk.js", "location.js", "content.js"],
       "run_at": "document_end"
     }
   ]

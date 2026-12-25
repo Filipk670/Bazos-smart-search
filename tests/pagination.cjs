@@ -11,7 +11,7 @@ function page(number, next, ids) {
         querySelectorAll: () => next ? [link("Další", next)] : [link("1", home)]
     };
     const ads = ids.map(id => ({
-        id, style: {}, querySelector: () => link("Octavia", "/inzerat/" + id + "/auto.php")
+        id, dataset: {}, style: {}, querySelector: () => link("Octavia", "/inzerat/" + id + "/auto.php")
     }));
     return { querySelector: () => nav, querySelectorAll: () => ads };
 }
@@ -21,7 +21,9 @@ function setup(responses) {
     const calls = [], inserted = [], btn = {};
     const anchor = { parentNode: { insertBefore: ad => inserted.push(ad.id) } };
     app.document = page(1, "/skoda/40/?humkreis=50", [1]);
-    app.document.getElementById = id => id === "bss-load-more-wrap" ? anchor : id === "bss-load-more-btn" ? btn : null;
+    const progress = {};
+    const nodes = { "bss-load-more-wrap": anchor, "bss-load-more-btn": btn, "bss-progress": progress, "bss-pause": {} };
+    app.document.getElementById = id => nodes[id] ?? null;
     app.window.location = new URL(home);
     app.URL = URL;
     app.setTimeout = fn => fn();
@@ -35,10 +37,30 @@ function setup(responses) {
         const doc = responses.shift();
         return { ok: typeof doc !== "number", status: doc, text: async () => doc };
     };
-    return { app, calls, inserted, btn };
+    return { app, calls, inserted, btn, progress };
 }
 
 async function test() {
+    const paused = setup([page(2, third, [2]), page(3, null, [3])]);
+    const request = paused.app.fetch;
+    let late;
+    paused.app.fetch = url => url === third ? new Promise(resolve => { late = resolve; }) : request(url);
+    const first = paused.app.fetchUntilMatchesFound();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(paused.progress.textContent, /Načítám stránku 3/);
+    paused.app.stopLoading();
+    assert.deepEqual(paused.inserted, [2]);
+    paused.app.fetch = request;
+    await paused.app.resumeLoading();
+    late({ ok: true, text: async () => page(3, null, [99]) });
+    await first;
+    assert.deepEqual(paused.inserted, [2, 3]);
+    assert.deepEqual(paused.calls, [second, third]);
+    assert.match(paused.progress.textContent, /Konec stránek/);
+    const zero = setup([page(2, third, [2])]);
+    zero.app.evaluateSingleAd = () => false;
+    await zero.app.fetchUntilMatchesFound(5, 1);
+    assert.match(zero.progress.textContent, /Žádné nové shody/);
     for (const filters of [{ model: "Octavia" }, { hideParts: true }]) {
         const { app } = setup([]);
         app.getFormFilters = () => filters;
@@ -51,17 +73,20 @@ async function test() {
     }
     const { app, calls, inserted, btn } = setup([503, page(2, third, [2, 2]), page(3, null, [2, 3])]);
     await app.fetchUntilMatchesFound();
+    assert.match(app.document.getElementById("bss-progress").textContent, /Chyba načítání/);
     assert.equal(btn.disabled, false);
     await app.fetchUntilMatchesFound();
     assert.deepEqual(calls, [second, second, third]);
     assert.deepEqual(inserted, [2, 3]);
     assert.equal(btn.disabled, true);
-    assert.match(btn.textContent, /konec/i);
+    assert.equal(btn.hidden, true);
+    assert.match(app.document.getElementById("bss-progress").textContent, /konec/i);
     for (const bad of [429, 404, page(2, third, []), { ...page(2, third, [2]), querySelector: () => null }]) {
         const retry = setup([bad, page(2, null, [2])]);
         await retry.app.fetchUntilMatchesFound();
-        assert.equal(retry.btn.disabled, false);
-        assert.doesNotMatch(retry.btn.textContent, /konec|všechny/i);
+        assert.equal(retry.btn.disabled, bad === 429);
+        assert.equal(retry.btn.textContent, "Zkusit znovu");
+        assert.doesNotMatch(retry.progress.textContent, /konec|všechny/i);
         if (bad === 429) {
             await retry.app.fetchUntilMatchesFound();
             assert.deepEqual(retry.calls, [second]);
@@ -73,11 +98,11 @@ async function test() {
     const cycle = setup([page(2, second, [2])]);
     await cycle.app.fetchUntilMatchesFound();
     assert.deepEqual(cycle.calls, [second]);
-    assert.match(cycle.btn.textContent, /opakují/);
+    assert.match(cycle.progress.textContent, /opakují/);
     const duplicate = setup([page(2, third, [2]), page(3, null, [2])]);
     await duplicate.app.fetchUntilMatchesFound();
     assert.deepEqual(duplicate.inserted, [2]);
-    assert.match(duplicate.btn.textContent, /opakují/);
+    assert.match(duplicate.progress.textContent, /opakují/);
     const stale = setup([]);
     let release;
     stale.app.fetch = () => new Promise(resolve => { release = resolve; });

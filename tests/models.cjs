@@ -3,6 +3,21 @@ const vm = require("node:vm");
 const { load, listing } = require("./helpers.cjs");
 const car = load("auto.bazos.cz");
 const moto = load("motorky.bazos.cz");
+for (const [title, offered, model] of [
+    ["SEAT Leon Cupra 290", "seat", "Leon"], ["Seat Ibiza Cupra", "seat", "Ibiza"],
+    ["Leon Cupra R", "seat", "Leon"], ["Cupra Leon VZ", "cupra", "Leon"],
+    ["Seat Ateca FR", "seat", "Ateca"], ["CUPRA Ateca", "cupra", "Ateca"],
+    ["Cupra Born", "cupra", "Born"], ["Formentor VZ", "cupra", "Formentor"],
+    ["Seat Cupra Formentor", "cupra", "Formentor"], ["Ibiza Cupra", "seat", "Ibiza"],
+    ["Vyměním Seat Leon za Cupra Born", "seat", "Leon"]
+]) {
+    for (const brand of ["seat", "cupra"]) {
+        for (const selected of ["", model]) {
+            assert.equal(car.evaluateSingleAd(listing(title), { brand, model: selected }, [], []),
+                brand === offered, title + " / " + brand + " " + selected);
+        }
+    }
+}
 for (const [title, model, expected] of [
     ["Octavia 110kw", "110", false], ["Superb 135 kW", "135", false],
     ["Fabia 110 koní", "110", false], ["Kodiaq 2.0TDI 4×4, 110", "110", false],
@@ -102,6 +117,8 @@ function search(app, brand, model, location = {}, prices = {}) {
     return app.window.location.href;
 }
 assert.equal(search(car, "renault", "Thalia"), "https://auto.bazos.cz/renault/");
+assert.equal(search(car, "seat", "Leon"), "https://auto.bazos.cz/seat/");
+assert.equal(search(car, "cupra", "Leon"), "https://auto.bazos.cz/?hledat=Cupra");
 assert.equal(search(car, "mercedes", "Třída E"), "https://auto.bazos.cz/mercedes/");
 assert.match(search(car, "lexus", "IS"), /hledat=Lexus$/);
 assert.match(search(moto, "yamaha", "MT-07"), /hledat=Yamaha\+MT-07$/);

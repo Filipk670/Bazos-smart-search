@@ -4,7 +4,7 @@
 
 <img width="1265" height="349" alt="Snímek obrazovky 2026-10-30 165838" src="https://github.com/user-attachments/assets/eb6165d7-8515-49f9-bc32-ac2e12cf6e87" />
 
-Chytré filtrování pro český Bazoš (`auto.bazos.cz` a `motorky.bazos.cz`). Rozšíření do prohlížeče, které přidává pokročilé filtry, automaticky vyhazuje náhradní díly a na pozadí samo dotahuje další inzeráty z dalších stránek.
+Chytré filtrování pro český a slovenský Bazoš (`auto.bazos.cz`, `motorky.bazos.cz`, `auto.bazos.sk` a `motocykle.bazos.sk`). Rozšíření přidává pokročilé filtry, skrývá nabídky dílů a na pozadí načítá další inzeráty.
 
 ## Hlavní funkce
 <img width="747" height="196" alt="Snímek obrazovky 2026-10-30 170125" src="https://github.com/user-attachments/assets/830201dd-867d-410f-925f-569a6b2d894c" />
@@ -16,6 +16,54 @@ Chytré filtrování pro český Bazoš (`auto.bazos.cz` a `motorky.bazos.cz`). 
 *   **Odstranění plevele:** Automaticky skrývá inzeráty na náhradní díly, vraky, pneumatiky a výkupy.
 *   **Kontrola VIN:** Pokud prodejce uvede v textu VIN kód, addon vygeneruje tlačítko pro rychlé ověření historie vozidla přes Autokuk.cz.
 *   **Čistý design:** Možnost jedním kliknutím skrýt levé menu kategorií a původní Bazoš vyhledávání pro maximální přehlednost.
+
+## Ovládání filtrů
+
+Základní údaje a lokalitu nastavíte přímo v panelu. V části **Pokročilé filtry** najdete klíčová slova, skrytí dílů a poptávek i zacházení s nejistými údaji. Číslo v závorce zahrnuje i výchozí skrytí dílů a poptávek.
+
+Štítky ukazují použité filtry. Rozepsané změny potvrďte tlačítkem **Filtrovat inzeráty** nebo zrušte přes **Vrátit změny**. Poté můžete jednotlivé filtry rovnou odebrat křížkem. Odebráním značky zrušíte také její model. **Vymazat filtry i lokalitu** vrátí výchozí nastavení a otevře úvodní stránku daného webu.
+
+### Průběh načítání
+
+Pod posledním inzerátem najdete souhrn a tlačítko **Načíst další**, pokud má výpis další stránky. **Shody 12 (+4)** znamená 12 potvrzených nabídek celkem, z toho 4 z posledního načtení. **Detaily 8/14** znamená 8 zpracovaných detailů ze 14. **Zastavit** ponechá dosavadní výsledky. **Pokračovat** naváže na přerušenou stránku nebo detail se stejnými filtry.
+
+Zpráva o nulovém počtu nových shod platí pro právě prohledané výpisy. Další shody mohou přibýt po načtení detailů. Konec stránek, chyby a omezení požadavků Bazošem se zobrazují zvlášť.
+
+### Rychlý výběr značky a modelu
+
+Do pole v záhlaví napište třeba `oct` pro Škodu Octavia, `320d` pro BMW řady 3 nebo `mt07` pro Yamahu MT-07. Výběr se přenese do polí Značka a Model. Samotná značka ponechá všechny její modely.
+
+V našeptávači i v předvolbách nájezdu se pohybujte šipkami ↑ a ↓. Enter potvrdí výběr, Escape zavře nabídku bez výběru a Tab přejde na další pole.
+
+### Rok a cena
+
+Prázdná pole znamenají „Bez omezení“. Posuvník roku začíná rokem 1999, ručně lze zadat rok od 1970. Posuvník ceny končí na 1 000 000 Kč nebo 40 000 €. Vyšší i přesnější částku lze napsat přímo do pole, například `1 250 000`. Pohyb jezdce mění jen příslušnou hranici. Pokud je hodnota „Od“ vyšší než „Do“, panel před hledáním upozorní na chybu.
+
+### Přesnost hledání
+
+V **Pokročilých filtrech** si vyberte, jak zacházet s nejistým výkonem, rokem, nájezdem, palivem nebo objemem motoru.
+
+- **Přísná** zobrazí jen potvrzené shody.
+- **Vyvážená** je výchozí. Nejisté inzeráty najdete v přehledu pod **K ověření**. Rozbalte ho a zapněte jejich zobrazení.
+- **Rozšířená** zobrazí nejisté nabídky rovnou s vysvětlením.
+
+Známý rozpor s filtrem má vždy přednost. Rozbalený přehled počítá pro každý inzerát jeden hlavní důvod. Skryté nabídky můžete dočasně zobrazit bez změny filtrů a počtů. Po dalším hledání se náhled vypne.
+
+Kliknutím, klepnutím nebo klávesou Enter na štítku parametru zobrazíte zdroj, úryvek a míru jistoty. Po načtení detailu se štítky i počty mohou změnit.
+
+### Poloha a mapa
+
+Do pole **PSČ / město** zadejte PSČ nebo v okně pod ním vyhledejte obec podle názvu. Od dvou znaků se dotaz posílá našeptávači aktuálního webu Bazoše. Výběrem obce či městské části doplníte PSČ. Pro hledání bez omezení vzdálenosti zvolte **Celá ČR** nebo **Celé Slovensko** a potvrďte hledání.
+
+Panel přebírá lokalitu i ze skrytého formuláře. Poslední použité PSČ a okruh si pamatuje v prohlížeči zvlášť pro každý web. Kliknutím do pole PSČ je můžete obnovit. Volba celé země tuto zkratku zachová, **Vymazat filtry i lokalitu** ji smaže.
+
+Kliknutím do pole **PSČ** zobrazíte volbu **Použít moji polohu**. Teprve po jejím výběru si doplněk vyžádá polohu přes prohlížeč pro aktuální web Bazoše. Přesnost závisí na zařízení. Nejbližší PSČ se vyhledá místně a před hledáním ho můžete opravit. Doplněk přesné souřadnice neukládá ani neodesílá. Ruční zadání funguje i bez souhlasu s polohou.
+
+Po kliknutí na **Mapa** nebo do pole **Okruh** se načtou mapové dlaždice [OpenStreetMap](https://www.openstreetmap.org/copyright). Poskytovatel mapy tak vidí přibližnou zobrazovanou oblast. Kruh ukazuje zadaný poloměr kolem orientačního středu PSČ. Skutečné výsledky určuje Bazoš.
+
+Podle rozpoznaného PSČ se po potvrzení otevře český nebo slovenský Bazoš. Funguje zápis `040 01` i `04001`. Výsledky pocházejí vždy z jednoho webu. Bez PSČ zůstanete na aktuálním webu. Při změně země zůstávají zadaná čísla stejná. Ceny platí v měně cílového webu (Kč nebo €). Ostatní filtry se přenesou za znakem # v adrese a po načtení se tato část adresy odstraní.
+
+Soubory `postal-cz.js` a `postal-sk.js` obsahují souřadnice z číselníků GeoNames pro [Česko](https://download.geonames.org/export/zip/CZ.zip) a [Slovensko](https://download.geonames.org/export/zip/SK.zip) pod licencí [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Souřadnice jsou seskupené podle PSČ bez duplicit.
 
 ## Klíčová slova
 
@@ -65,11 +113,14 @@ node tests/detail.cjs
 node tests/keywords.cjs
 node tests/pagination.cjs
 node tests/queue.cjs
+node tests/precision.cjs
 ```
+
+Samostatný test panelu `node tests/panel.cjs` otevře místní testovací stránky v Edge bez okna. Cestu k jinému spustitelnému souboru Edge nebo Chrome můžete předat jako první argument.
 
 Pro [měření kvality na 532 ukázkách](tests/quality-results.md) spusťte `node tests/quality.cjs`. Porovnání vyžaduje Git s historií obsahující oba výchozí commity `5a6ddbb` a `5dc5b11`.
 
-U neúplného nájezdu jako `396xxx` se zobrazí rozsah ≈ 396 000–396 999 km. Pokud limit leží uvnitř rozsahu a část možných hodnot ho překračuje, inzerát se zobrazí jen při zapnuté volbě pro chybějící údaje a nejistý nájezd. Zápisy jako `185k` bez jednotky vyžadují souvislost s nájezdem, aby se nezaměnily s cenou.
+U neúplného nájezdu jako `396xxx` se zobrazí rozsah ≈ 396 000–396 999 km. Pokud část rozsahu překračuje limit, o zobrazení rozhoduje režim přesnosti. Zápisy jako `185k` bez jednotky vyžadují souvislost s nájezdem, aby se nezaměnily s cenou.
 
 Výkon lze zadat s desetinnou čárkou i tečkou. Filtr porovnává nezaokrouhlené hodnoty. PS a „koně“ chápe jako metrické koňské síly, HP jako mechanické. Při zápisu „v TP 35 kW, otevřená na 55 kW“ zobrazí oba údaje a filtruje podle výkonu uváděného prodejcem (55 kW).
 
