@@ -23,6 +23,18 @@ Základní údaje a lokalitu nastavíte přímo v panelu. V části **Pokročil�
 
 Štítky ukazují použité filtry. Rozepsané změny potvrďte tlačítkem **Filtrovat inzeráty** nebo zrušte přes **Vrátit změny**. Poté můžete jednotlivé filtry rovnou odebrat křížkem. Odebráním značky zrušíte také její model. **Vymazat filtry i lokalitu** vrátí výchozí nastavení a otevře úvodní stránku daného webu.
 
+### Přesnost hledání
+
+V **Pokročilých filtrech** si vyberte, jak zacházet s nejistým výkonem, rokem, nájezdem, palivem nebo objemem motoru.
+
+- **Přísná** zobrazí jen potvrzené shody.
+- **Vyvážená** je výchozí. Nejisté inzeráty najdete v přehledu pod **K ověření**. Rozbalte ho a zapněte jejich zobrazení.
+- **Rozšířená** zobrazí nejisté nabídky rovnou s vysvětlením.
+
+Známý rozpor s filtrem má vždy přednost. Rozbalený přehled počítá pro každý inzerát jeden hlavní důvod. Skryté nabídky můžete dočasně zobrazit bez změny filtrů a počtů. Po dalším hledání se náhled vypne.
+
+Kliknutím, klepnutím nebo klávesou Enter na štítku parametru zobrazíte zdroj, úryvek a míru jistoty. Po načtení detailu se štítky i počty mohou změnit.
+
 ### Poloha a mapa
 
 Do pole **PSČ / město** zadejte PSČ nebo v okně pod ním vyhledejte obec podle názvu. Od dvou znaků se dotaz posílá našeptávači aktuálního webu Bazoše. Výběrem obce či městské části doplníte PSČ. Pro hledání bez omezení vzdálenosti zvolte **Celá ČR** nebo **Celé Slovensko** a potvrďte hledání.
@@ -85,13 +97,14 @@ node tests/detail.cjs
 node tests/keywords.cjs
 node tests/pagination.cjs
 node tests/queue.cjs
+node tests/precision.cjs
 ```
 
 Samostatný test panelu `node tests/panel.cjs` otevře místní testovací stránky v Edge bez okna. Cestu k jinému spustitelnému souboru Edge nebo Chrome můžete předat jako první argument.
 
 Pro [měření kvality na 532 ukázkách](tests/quality-results.md) spusťte `node tests/quality.cjs`. Porovnání vyžaduje Git s historií obsahující oba výchozí commity `5a6ddbb` a `5dc5b11`.
 
-U neúplného nájezdu jako `396xxx` se zobrazí rozsah ≈ 396 000–396 999 km. Pokud limit leží uvnitř rozsahu a část možných hodnot ho překračuje, inzerát se zobrazí jen při zapnuté volbě pro chybějící údaje a nejistý nájezd. Zápisy jako `185k` bez jednotky vyžadují souvislost s nájezdem, aby se nezaměnily s cenou.
+U neúplného nájezdu jako `396xxx` se zobrazí rozsah ≈ 396 000–396 999 km. Pokud část rozsahu překračuje limit, o zobrazení rozhoduje režim přesnosti. Zápisy jako `185k` bez jednotky vyžadují souvislost s nájezdem, aby se nezaměnily s cenou.
 
 Výkon lze zadat s desetinnou čárkou i tečkou. Filtr porovnává nezaokrouhlené hodnoty. PS a „koně“ chápe jako metrické koňské síly, HP jako mechanické. Při zápisu „v TP 35 kW, otevřená na 55 kW“ zobrazí oba údaje a filtruje podle výkonu uváděného prodejcem (55 kW).
 
