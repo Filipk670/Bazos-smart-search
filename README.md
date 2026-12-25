@@ -23,6 +23,12 @@ Základní údaje a lokalitu nastavíte přímo v panelu. V části **Pokročil�
 
 Štítky ukazují použité filtry. Rozepsané změny potvrďte tlačítkem **Filtrovat inzeráty** nebo zrušte přes **Vrátit změny**. Poté můžete jednotlivé filtry rovnou odebrat křížkem. Odebráním značky zrušíte také její model. **Vymazat filtry i lokalitu** vrátí výchozí nastavení a otevře úvodní stránku daného webu.
 
+### Průběh načítání
+
+Pod posledním inzerátem najdete souhrn a tlačítko **Načíst další**, pokud má výpis další stránky. **Shody 12 (+4)** znamená 12 potvrzených nabídek celkem, z toho 4 z posledního načtení. **Detaily 8/14** znamená 8 zpracovaných detailů ze 14. **Zastavit** ponechá dosavadní výsledky. **Pokračovat** naváže na přerušenou stránku nebo detail se stejnými filtry.
+
+Zpráva o nulovém počtu nových shod platí pro právě prohledané výpisy. Další shody mohou přibýt po načtení detailů. Konec stránek, chyby a omezení požadavků Bazošem se zobrazují zvlášť.
+
 ### Rychlý výběr značky a modelu
 
 Do pole v záhlaví napište třeba `oct` pro Škodu Octavia, `320d` pro BMW řady 3 nebo `mt07` pro Yamahu MT-07. Výběr se přenese do polí Značka a Model. Samotná značka ponechá všechny její modely.

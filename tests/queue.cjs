@@ -17,6 +17,24 @@ function setup() {
 }
 
 async function test() {
+    const paused = setup();
+    const run = paused.app.startSearch(paused.filters);
+    let late;
+    paused.app.fetchDetailText = async url => url === "B"
+        ? new Promise(resolve => { late = resolve; }) : { title: url, text: "81 kW" };
+    const first = paused.app.enrichAdsFromDetails(run);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof late, "function");
+    paused.app.stopLoading();
+    assert.equal(run.controller.signal.aborted, true);
+    assert.equal(paused.ads[0]._bssDetail.title, "A");
+    assert.equal(run.queue.length, 2);
+    paused.app.fetchDetailText = async url => ({ title: url, text: "90 kW" });
+    await paused.app.resumeLoading();
+    late({ title: "Starý detail", text: "10 kW" });
+    await first;
+    assert.deepEqual(paused.ads.map(ad => ad._bssDetail.title), ["A", "B", "C"]);
+    assert.equal(paused.ads[1]._bssStats.powerKw, 90);
     const { app, ads, filters } = setup();
     const calls = [];
     ads[0].style.display = "none";
@@ -62,6 +80,15 @@ async function test() {
     assert.equal(limited.ads[1].dataset.bssDetail, undefined);
     await limited.app.enrichAdsFromDetails();
     assert.equal(seen.length, 2);
+    await limited.app.resumeLoading();
+    assert.equal(seen.length, 2);
+    limited.app.Date = { now: () => Date.now() + 61000 };
+    limited.app.fetchDetailText = async url => {
+        seen.push(url);
+        return { title: url, text: "81 kW" };
+    };
+    await limited.app.resumeLoading();
+    assert.deepEqual(seen, ["A", "B", "B", "C"]);
     console.log("OK – pořadí, neměnné filtry, opakování, zrušení, 404 a 429.");
 }
 test();

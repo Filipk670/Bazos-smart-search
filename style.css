@@ -51,6 +51,8 @@
     .bss-header, .bss-actions { flex-wrap: wrap; }
 }
 
+
+
 .bss-advanced {
     margin: 14px 0 10px;
     border-block: 1px solid #eee;
@@ -391,32 +393,58 @@ button.bss-tag:focus-visible, button.bss-tag[aria-expanded="true"] { outline: 2p
     border: 1px solid #fed7aa;
 }
 
-/* Tlačítko pro dotažení dalších stránek dole pod inzeráty */
+/* Souhrn pod výpisem */
 #bss-load-more-wrap {
-    text-align: center;
-    margin: 20px 0;
+    margin: 16px 0;
+    display: flex;
+    justify-content: center;
+    clear: both;
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
 }
-
-#bss-load-more-btn {
-    background-color: #222;
-    color: #fff;
-    padding: 10px 24px;
-    font-size: 14px;
-    border-radius: 6px;
+.bss-loading {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 8px 18px;
+    min-width: 0;
+    padding: 9px 12px;
+    border: 1px solid #e4d8ce;
+    border-radius: 9px;
+    background: #fffaf6;
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+}
+#bss-load-more-wrap #bss-status {
+    color: #242424;
+    font-size: 13px;
+    font-weight: 650;
+}
+#bss-progress { color: #555; font-size: 12px; }
+.bss-loading-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+}
+.bss-loading-actions:not(:has(button:not([hidden]))) { display: none; }
+.bss-loading-actions button {
+    background: #222;
     border: 2px solid #ff6600;
-    cursor: pointer;
-    font-weight: 700;
-    transition: all 0.2s;
-}
-
-#bss-load-more-btn:hover {
-    background-color: #ff6600;
+    border-radius: 6px;
+    padding: 7px 14px;
+    font: inherit;
+    font-weight: 600;
     color: #fff;
+    cursor: pointer;
 }
-
-#bss-load-more-btn:disabled {
-    opacity: 0.5;
-    cursor: wait;
+.bss-loading-actions button:hover { background: #993800; }
+.bss-loading-actions button:focus-visible { outline: 2px solid #154b91; outline-offset: 2px; }
+.bss-loading-actions button:disabled { opacity: .65; cursor: wait; }
+#bss-pause { background: white; color: #333; border: 1px solid #92867d; }
+#bss-pause:hover { background: #ffebdb; }
+@media (max-width: 560px) {
+    .bss-loading { text-align: center; }
 }
 
 .bss-checkboxes {
@@ -688,7 +716,7 @@ body.bss-compact .bss-email-btn {
     flex: 1 1 260px;
     max-width: 380px;
 }
-#bss-status, #bss-lookup-info {
+#bss-lookup-info {
     color: #973900;
     font-size: 12px;
     font-weight: 600;

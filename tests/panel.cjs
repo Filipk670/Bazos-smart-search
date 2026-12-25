@@ -90,6 +90,10 @@ async function testPanel() {
         check(input.getAttribute("aria-label"), "popisek " + input.id);
     }
     const panel = el("panel");
+    const footer = el("load-more-wrap");
+    check(footer && !panel.contains(el("progress")) && footer.contains(el("pause")) && footer.contains(el("status")), "průběh dole");
+    if (IS_MOTO) check(!el("load-more-btn"), "bez stránkování");
+    else check(footer.nextElementSibling.matches(".strankovani") && el("load-more-btn").textContent === "Načíst další", "ovládání před stránkováním");
     if (IS_SK) {
         const advanced = panel.querySelector("details");
         advanced.open = true;
@@ -221,8 +225,10 @@ async function testPanel() {
         return ad;
     });
     const filters = { precision: "balanced", powerMin: 60 };
+    activeSearch.batch.add(ads[1]);
     ads.forEach(ad => evaluateSingleAd(ad, filters, [], []));
     updateStatusText();
+    check(el("progress").textContent.includes("Žádné nové shody"), "zatím bez nové shody");
     const summary = el("counts").textContent;
     check(summary === "Potvrzené shody (1) · K ověření (1) · Skryté (1)", "počty");
     check(ads[1].style.display === "none" && ads[2].style.display === "none", "oddělení nabídek");
@@ -236,11 +242,39 @@ async function testPanel() {
     evaluateSingleAd(ads[1], filters, [], []);
     updateStatusText();
     check(el("counts").textContent.startsWith("Potvrzené shody (2) · K ověření (0)"), "přepočet po detailu");
+    check(el("status").textContent.includes("Shody 2 (+1)") && !el("progress").textContent.includes("Žádné nové shody"), "nová shoda po detailu");
     const badge = ads[1].querySelector("button.bss-tag-power");
     badge.click();
     check(/Detail.*jistota.*85 kW/s.test(ads[1].querySelector(".bss-evidence").textContent), "zdroj a jistota");
     badge.click();
     check(!ads[1].querySelector(".bss-evidence"), "zavření vysvětlení");
+    ads.forEach(ad => ad.remove());
+    const savedFetch = fetchDetailText, savedSleep = sleep;
+    sleep = async () => {};
+    for (const ad of ads.slice(0, 2)) {
+        ad.innerHTML = '<h2 class="nadpis"><a href="/inzerat/1/test.php">Test</a></h2>';
+        document.body.append(ad);
+        delete ad._bssStats;
+        delete ad._bssDetail;
+        delete ad.dataset.bssDetail;
+    }
+    let release;
+    fetchDetailText = () => new Promise(resolve => { release = resolve; });
+    const pending = enrichAdsFromDetails(startSearch(filters));
+    check(el("progress").textContent.includes("Detaily 0/2 · Čeká 1") && !el("pause").hidden, "fronta detailů");
+    check(footer.scrollWidth <= footer.clientWidth, "šířka ovládání");
+    el("pause").click();
+    check(el("pause").textContent === "Pokračovat" && el("progress").textContent.includes("Čeká 2"), "zastavení detailů");
+    fetchDetailText = async () => ({ title: "Test", text: "85 kW" });
+    el("pause").click();
+    release({ title: "Starý", text: "15 kW" });
+    await pending;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    check(el("progress").textContent.includes("Detaily 2/2") && !el("progress").textContent.includes("Čeká") && el("pause").hidden, "dokončení detailů");
+    check(el("status").textContent.includes("Shody 2") && el("status").textContent.includes("Prohledáno 2"), "souhrn dole");
+    check(ads[0]._bssStats.powerKw === 85, "opožděná odpověď");
+    fetchDetailText = savedFetch;
+    sleep = savedSleep;
     ads.forEach(ad => ad.remove());
     edit("brand", IS_MOTO ? "yamaha" : "skoda");
     edit("place", IS_SK ? "040 01" : "110 00");
@@ -301,7 +335,8 @@ for (const host of ["auto.bazos.cz", "motorky.bazos.cz", "auto.bazos.sk", "motoc
     const source = readFileSync("content.js", "utf8").replaceAll("window.location", "testLocation");
     writeFileSync(page, `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="img-src 'none'"><style>${readFileSync("style.css")}</style>
         <input hidden name="hlokalita"><input hidden name="humkreis" value="35">
-        <div class="listainzerat inzeratyflex"></div><output></output>
+        <div class="listainzerat inzeratyflex"></div>
+        ${host.startsWith("auto.") ? '<div class="strankovani"></div>' : ''}<output></output>
         <script>const testLocation = new URL("https://${host}/");
         // Lokální stránky v dočasném profilu sdílejí úložiště na rozdíl od čtyř domén.
         localStorage.clear();
