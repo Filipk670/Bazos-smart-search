@@ -82,9 +82,14 @@ const CAR_DATA = {
         models: ["Duster", "Sandero", "Logan", "Jogger", "Dokker", "Lodgy", "Spring", "1300", "1310", "Pick-up", "Bigster"]
     },
     seat: {
-        name: "Seat / Cupra",
+        name: "Seat",
         path: "/seat/",
-        models: ["Leon", "Ibiza", "Cordoba", "Altea", "Ateca", "Tarraco", "Arona", "Alhambra", "Toledo", "Formentor", "Cupra Born", "Cupra Tavascan", "Cupra Terramar", "Cupra Raval", "Exeo", "Mii", "Arosa", "Inca", "Marbella"]
+        models: ["Leon", "Ibiza", "Cordoba", "Altea", "Ateca", "Tarraco", "Arona", "Alhambra", "Toledo", "Exeo", "Mii", "Arosa", "Inca", "Marbella"]
+    },
+    cupra: {
+        name: "Cupra",
+        path: "/",
+        models: ["Formentor", "Leon", "Ateca", "Born", "Tavascan", "Terramar", "Raval"]
     },
     fiat: {
         name: "Fiat",
@@ -867,10 +872,10 @@ const MODEL_ALIASES = {
     "Alhambra": ["alhambr[au]"],
     "Toledo": ["toled[oa]"],
     "Formentor": ["formentor[a]?", "cupra\\s?formentor"],
-    "Cupra Born": ["born"],
-    "Cupra Tavascan": ["tavascan"],
-    "Cupra Terramar": ["terramar"],
-    "Cupra Raval": ["raval"],
+    "Born": ["born"],
+    "Tavascan": ["tavascan"],
+    "Terramar": ["terramar"],
+    "Raval": ["raval"],
 
     // FIAT (500 bez částek)
     "500": [`500${MODEL_CODE_END}`, "cinquecento"],

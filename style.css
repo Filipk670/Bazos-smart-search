@@ -10,6 +10,8 @@
 
 .bss-header {
     display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
     justify-content: space-between;
     align-items: center;
     margin-bottom: 12px;
@@ -27,7 +29,7 @@
 }
 
 .bss-badge {
-    background: #ff6600;
+    background: #ad4000;
     color: #fff;
     font-size: 11px;
     padding: 2px 6px;
@@ -149,6 +151,7 @@ button.bss-tag:focus-visible, button.bss-tag[aria-expanded="true"] { outline: 2p
     transition: border-color 0.15s, background-color 0.15s;
 }
 
+.bss-field input::placeholder { color: #626262; }
 .bss-field select:focus,
 .bss-field input:focus {
     outline: none;
@@ -158,7 +161,7 @@ button.bss-tag:focus-visible, button.bss-tag[aria-expanded="true"] { outline: 2p
 
 .bss-field select:disabled {
     background-color: #eee;
-    color: #999;
+    color: #626262;
     cursor: not-allowed;
 }
 
@@ -327,7 +330,7 @@ button.bss-tag:focus-visible, button.bss-tag[aria-expanded="true"] { outline: 2p
 }
 
 .bss-btn-primary {
-    background-color: #ff6600;
+    background-color: #ad4000;
     color: white;
 }
 
@@ -604,7 +607,7 @@ body.bss-compact .bss-email-btn {
 .bss-range-value {
     font-size: 11px;
     font-weight: 700;
-    color: #ff6600;
+    color: #ad4000;
     text-align: right;
     overflow-wrap: anywhere;
 }
@@ -666,7 +669,7 @@ body.bss-compact .bss-email-btn {
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: #ff6600;
+    background: #bc4700;
     border: 2px solid #fff;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
     cursor: grab;
@@ -681,7 +684,24 @@ body.bss-compact .bss-email-btn {
     cursor: grabbing;
 }
 /* Pole nájezdu s vlastní nabídkou předvoleb */
-.bss-km-wrap {
+.bss-lookup {
+    flex: 1 1 260px;
+    max-width: 380px;
+}
+#bss-status, #bss-lookup-info {
+    color: #973900;
+    font-size: 12px;
+    font-weight: 600;
+}
+#bss-lookup-info:empty { display: none; }
+#bss-panel :focus-visible {
+    outline: 2px solid #154b91;
+    outline-offset: 2px;
+}
+#bss-panel input[type="range"]:focus-visible::-webkit-slider-thumb {
+    outline: 3px solid #154b91;
+}
+.bss-km-wrap, .bss-lookup {
     position: relative;
 }
 .bss-km-wrap input {
@@ -714,6 +734,11 @@ body.bss-compact .bss-email-btn {
 }
 .bss-km-list li:hover {
     background: #fff4ec;
+}
+.bss-km-list li[aria-selected="true"] {
+    background: #e4efff;
+    box-shadow: inset 4px 0 #154b91;
+    font-weight: 700;
 }
 
 /* Tabulka prodejce na detailu: přes celou šířku mezi okraji */

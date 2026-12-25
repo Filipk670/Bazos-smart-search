@@ -21,6 +21,85 @@ async function testPanel() {
     check(el(IS_MOTO ? "ccm-min" : "fuel"), "pole pro daný web");
     const native = document.querySelector('[name="hlokalita"]');
     check(native.hidden && el("radius").value === "35", "skrytý formulář Bazoše");
+    const key = (input, key) => input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    const lookup = el("lookup");
+    check(lookup, "hledání značky a modelu");
+    lookup.focus();
+    check(getComputedStyle(lookup).outlineStyle !== "none", "viditelný fokus");
+    const luminance = color => color.match(/\d+/g).slice(0, 3).reduce((sum, channel, index) => {
+        const c = channel / 255;
+        const linear = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        return sum + linear * [0.2126, 0.7152, 0.0722][index];
+    }, 0);
+    for (const id of ["submit", "status", "year-label", "price-label", "lookup"]) {
+        const style = getComputedStyle(el(id));
+        const foreground = luminance(style.color);
+        const background = style.backgroundColor === "rgba(0, 0, 0, 0)" ? 1 : luminance(style.backgroundColor);
+        check((Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05) >= 4.5,
+            "kontrast " + id);
+    }
+    for (const [query, brand, model] of IS_MOTO ? [["mt07", "yamaha", "MT-07"], ["yamaha", "yamaha", ""]]
+        : [["oct", "skoda", "Octavia"], ["320d", "bmw", "Řada 3"], ["skoda", "skoda", ""]]) {
+        edit("lookup", query);
+        key(lookup, "ArrowDown");
+        check(lookup.getAttribute("aria-activedescendant"), "aktivní nabídka " + query);
+        key(lookup, "Enter");
+        check(el("brand").value === brand && el("model").value === model, "výběr " + query);
+    }
+    if (!IS_MOTO) {
+        for (const brand of ["seat", "cupra"]) {
+            edit("lookup", brand + " leon");
+            check(el("lookup-list").children.length === 1, "jednoznačná značka " + brand);
+            const name = brand === "seat" ? "Seat" : "Cupra";
+            check(el("lookup-list").firstElementChild.textContent === name + " Leon", "název v našeptávači " + name);
+            key(lookup, "Enter");
+            check(el("brand").selectedOptions[0].textContent === name, "název v nabídce " + name);
+            check(el("brand").value === brand && el("model").value === "Leon", brand + " Leon");
+            const models = Array.from(el("model").options, option => option.value);
+            check(models.includes("Ateca") && models.includes("Ibiza") === (brand === "seat"), "modely " + brand);
+            for (const model of ["Born", "Formentor", "Tavascan", "Terramar", "Raval"]) {
+                check(models.includes(model) === (brand === "cupra"), brand + " / " + model);
+            }
+        }
+        for (const model of ["Cupra Born", "Formentor"]) {
+            fillFilterForm({ ...getFormFilters(), brand: "seat", model });
+            check(el("brand").value === "cupra" && el("model").value === model.replace("Cupra ", ""), "starý filtr " + model);
+        }
+    }
+    edit("lookup", IS_MOTO ? "Yamaha MT 07" : "BMW 320d");
+    el("lookup-list").firstElementChild.click();
+    check(el("model").value === (IS_MOTO ? "MT-07" : "Řada 3"), "výběr kliknutím");
+    edit("lookup", "zzzzzz");
+    check(el("lookup-list").hidden, "žádná shoda");
+    edit("lookup", "bmw");
+    key(lookup, "Escape");
+    check(!lookup.value && el("lookup-list").hidden, "zrušení hledání");
+    const km = el("km-max");
+    km.focus();
+    key(km, "ArrowDown");
+    key(km, "ArrowDown");
+    key(km, "Enter");
+    check(getFormFilters().kmMax === 25000 && el("km-list").hidden, "předvolba nájezdu");
+    key(km, "ArrowUp");
+    key(km, "Escape");
+    check(el("km-list").hidden && getFormFilters().kmMax === 25000, "zrušení předvolby");
+    key(km, "ArrowDown");
+    check(key(km, "Tab") && el("km-list").hidden, "Tab nezachytí nabídka");
+    el("undo").click();
+    for (const input of document.querySelectorAll(".bss-range input, .bss-dual-slider input")) {
+        check(input.getAttribute("aria-label"), "popisek " + input.id);
+    }
+    const panel = el("panel");
+    if (IS_SK) {
+        const advanced = panel.querySelector("details");
+        advanced.open = true;
+        check(innerWidth <= 560 && panel.scrollWidth <= panel.clientWidth, "šířka panelu " + innerWidth);
+        advanced.open = false;
+    }
+    key(el("price-min"), "ArrowRight");
+    check(el("price-from").value === (IS_SK ? "200" : "5000"), "první krok ceny šipkou");
+    key(el("price-min"), "ArrowLeft");
+    check(el("price-min").getAttribute("aria-valuetext") === "Bez omezení", "návrat na začátek ceny");
     for (const key of ["year", "price"]) {
         check(el(key + "-label").textContent === "Bez omezení", "výchozí rozsah " + key);
         check(!el(key + "-from").value && !el(key + "-to").value, "prázdné meze");
@@ -233,6 +312,7 @@ for (const host of ["auto.bazos.cz", "motorky.bazos.cz", "auto.bazos.sk", "motoc
         <script>(${testPanel})().then(() => document.querySelector("output").textContent = "OK",
           e => document.querySelector("output").textContent = e.message);</script>`);
     const html = execFileSync(browser, ["--headless", "--no-first-run", "--disable-background-networking",
+        host.endsWith(".sk") ? "--window-size=420,900" : "--window-size=1320,900",
         "--user-data-dir=" + join(root, "profile"), "--virtual-time-budget=1500", "--dump-dom", pathToFileURL(page).href],
         { windowsHide: true, encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "ignore"] });
     assert.equal(html.match(/<output>(.*?)<\/output>/)?.[1], "OK", host);

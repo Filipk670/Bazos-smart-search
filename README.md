@@ -23,6 +23,12 @@ Základní údaje a lokalitu nastavíte přímo v panelu. V části **Pokročil�
 
 Štítky ukazují použité filtry. Rozepsané změny potvrďte tlačítkem **Filtrovat inzeráty** nebo zrušte přes **Vrátit změny**. Poté můžete jednotlivé filtry rovnou odebrat křížkem. Odebráním značky zrušíte také její model. **Vymazat filtry i lokalitu** vrátí výchozí nastavení a otevře úvodní stránku daného webu.
 
+### Rychlý výběr značky a modelu
+
+Do pole v záhlaví napište třeba `oct` pro Škodu Octavia, `320d` pro BMW řady 3 nebo `mt07` pro Yamahu MT-07. Výběr se přenese do polí Značka a Model. Samotná značka ponechá všechny její modely.
+
+V našeptávači i v předvolbách nájezdu se pohybujte šipkami ↑ a ↓. Enter potvrdí výběr, Escape zavře nabídku bez výběru a Tab přejde na další pole.
+
 ### Rok a cena
 
 Prázdná pole znamenají „Bez omezení“. Posuvník roku začíná rokem 1999, ručně lze zadat rok od 1970. Posuvník ceny končí na 1 000 000 Kč nebo 40 000 €. Vyšší i přesnější částku lze napsat přímo do pole, například `1 250 000`. Pohyb jezdce mění jen příslušnou hranici. Pokud je hodnota „Od“ vyšší než „Do“, panel před hledáním upozorní na chybu.

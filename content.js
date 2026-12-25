@@ -233,8 +233,43 @@ function formatPriceLabel(price) {
     return `${price.toLocaleString("cs-CZ")} ${PRICE_UNIT}`;
 }
 
+function needsBrandCheck(brand) {
+    return !IS_MOTO && (brand === "seat" || brand === "cupra");
+}
+
+// Jen názvy z katalogu, nikoli nejednoznačné kódy karoserií.
+const seatCupraNames = new Map();
+for (const brand of ["seat", "cupra"]) {
+    for (const model of CAR_DATA[brand].models) {
+        const name = normalizeText(model);
+        seatCupraNames.set(name, seatCupraNames.has(name) ? "shared" : brand);
+    }
+}
+const seatCupraModel = new RegExp("\\b(seat[ -]+)?(cupra[ -]*)?(" +
+    [...seatCupraNames.keys()].map(escapeRegex).join("|") + ")\\b");
+
+// Bazoš řadí do kategorie SEAT i vozy CUPRA. U starších SEATů je Cupra verzí modelu.
+function seatOrCupra(title, normalized) {
+    for (const source of [normalizeText(title), normalized]) {
+        const text = offeredModelText(source).replace(/\b(leon|formentor)a\b/g, "$1")
+            .replace(/\b(atec|ibiz)u\b/g, "$1a");
+        const hit = seatCupraModel.exec(text);
+        if (hit) {
+            const [, seat, cupra, model] = hit;
+            const brand = seatCupraNames.get(model);
+            if (brand !== "shared") return brand;
+            if (cupra) return "cupra";
+            if (seat || /^leon[ -]+cupra\b/.test(text.slice(hit.index))) return "seat";
+        }
+        const make = text.match(/\b(seat|cupra)\b/);
+        if (make) return make[1];
+    }
+    return null;
+}
+
 function hasActiveClientFilters(filters) {
     return Boolean(
+        needsBrandCheck(filters.brand) ||
         filters.model ||
         filters.hideParts ||
         filters.fuel ||
@@ -279,8 +314,8 @@ function initSmartSearch() {
       <div class="bss-field">
         <label>Objem (ccm)</label>
         <div class="bss-range">
-          <input type="number" id="bss-ccm-min" placeholder="Od (např. 500)" min="0">
-          <input type="number" id="bss-ccm-max" placeholder="Do" min="0">
+          <input type="number" id="bss-ccm-min" aria-label="Objem v cm³ od" placeholder="Od (např. 500)" min="0">
+          <input type="number" id="bss-ccm-max" aria-label="Objem v cm³ do" placeholder="Do" min="0">
         </div>
       </div>
     `
@@ -309,7 +344,13 @@ function initSmartSearch() {
         <span>${IS_MOTO ? "🏍️" : "🚗"} Bazoš Smart Search</span>
         ${APP_VERSION ? `<span class="bss-badge">v${APP_VERSION}</span>` : ""}
       </div>
-      <span id="bss-status" style="font-size: 12px; font-weight: 600; color: #ff6600;">Připraveno k filtrování</span>
+      <div class="bss-field bss-lookup">
+        <input id="bss-lookup" type="text" autocomplete="off" aria-label="Najít značku nebo model"
+               placeholder="${IS_MOTO ? 'Značka nebo model, např. MT07' : 'Značka nebo model, např. 320d'}">
+        <ul id="bss-lookup-list" class="bss-km-list" hidden></ul>
+        <span id="bss-lookup-info" role="status"></span>
+      </div>
+      <span id="bss-status" role="status">Připraveno k filtrování</span>
     </div>
 
     <div class="bss-grid">
@@ -332,8 +373,8 @@ function initSmartSearch() {
       <div class="bss-field">
         <label>Výkon (kW)</label>
         <div class="bss-range">
-          <input type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" id="bss-power-min" placeholder="Od">
-          <input type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" id="bss-power-max" placeholder="Do">
+          <input type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" id="bss-power-min" aria-label="Výkon v kW od" placeholder="Od">
+          <input type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" id="bss-power-max" aria-label="Výkon v kW do" placeholder="Do">
         </div>
       </div>
 
@@ -350,8 +391,8 @@ function initSmartSearch() {
           <div class="bss-slider-track">
             <div id="bss-year-fill" class="bss-slider-fill"></div>
           </div>
-          <input type="range" id="bss-year-min" min="${SLIDER_MIN_YEAR}" max="${MAX_YEAR}" value="${SLIDER_MIN_YEAR}" step="1">
-          <input type="range" id="bss-year-max" min="${SLIDER_MIN_YEAR}" max="${MAX_YEAR}" value="${MAX_YEAR}" step="1">
+          <input type="range" id="bss-year-min" aria-label="Rok výroby od, posuvník" min="${SLIDER_MIN_YEAR}" max="${MAX_YEAR}" value="${SLIDER_MIN_YEAR}" step="1">
+          <input type="range" id="bss-year-max" aria-label="Rok výroby do, posuvník" min="${SLIDER_MIN_YEAR}" max="${MAX_YEAR}" value="${MAX_YEAR}" step="1">
         </div>
         <small class="bss-range-hint">Posuvník od ${SLIDER_MIN_YEAR}. Ručně od ${MIN_YEAR}.</small>
       </div>
@@ -362,13 +403,13 @@ function initSmartSearch() {
           <input type="text" id="bss-km-max" inputmode="numeric" placeholder="Jakýkoliv" autocomplete="off">
           <ul class="bss-km-list" id="bss-km-list" hidden>
           <li data-value="">Jakýkoliv</li>
-          <li data-value="25000">Do 25 000 Km</li>
-          <li data-value="50000">Do 50 000 Km</li>
-          <li data-value="100000">Do 100 000 Km</li>
-          <li data-value="150000">Do 150 000 Km</li>
-          <li data-value="200000">Do 200 000 Km</li>
-          <li data-value="250000">Do 250 000 Km</li>
-          <li data-value="300000">Do 300 000 Km</li>
+          <li data-value="25000">Do 25 000 km</li>
+          <li data-value="50000">Do 50 000 km</li>
+          <li data-value="100000">Do 100 000 km</li>
+          <li data-value="150000">Do 150 000 km</li>
+          <li data-value="200000">Do 200 000 km</li>
+          <li data-value="250000">Do 250 000 km</li>
+          <li data-value="300000">Do 300 000 km</li>
           </ul>
         </div>
       </div>
@@ -386,8 +427,8 @@ function initSmartSearch() {
           <div class="bss-slider-track">
             <div id="bss-price-fill" class="bss-slider-fill"></div>
           </div>
-          <input type="range" id="bss-price-min" min="0" max="1000" value="0" step="1">
-          <input type="range" id="bss-price-max" min="0" max="1000" value="1000" step="1">
+          <input type="range" id="bss-price-min" aria-label="Cena od, posuvník" min="0" max="1000" value="0" step="1">
+          <input type="range" id="bss-price-max" aria-label="Cena do, posuvník" min="0" max="1000" value="1000" step="1">
         </div>
         <small class="bss-range-hint">Posuvník do ${MAX_PRICE.toLocaleString("cs-CZ")}. Vyšší cenu zadejte ručně.</small>
       </div>
@@ -435,12 +476,12 @@ function initSmartSearch() {
       <div class="bss-grid">
       <div class="bss-field">
         <label for="bss-keywords-in">Musí obsahovat (čárkou)</label>
-        <input type="text" id="bss-keywords-in" placeholder="${IS_MOTO ? "např. A2, ABS, kufr" : "např. 4x4, tažné, DSG"}">
+        <input aria-describedby="bss-phrase-help" type="text" id="bss-keywords-in" placeholder="${IS_MOTO ? "např. A2, ABS, kufr" : "např. 4x4, tažné, DSG"}">
       </div>
 
       <div class="bss-field">
         <label for="bss-keywords-out">Nesmí obsahovat (čárkou)</label>
-        <input type="text" id="bss-keywords-out" placeholder="např. bourané, bez TP, AAA">
+        <input aria-describedby="bss-phrase-help" type="text" id="bss-keywords-out" placeholder="např. bourané, bez TP, AAA">
       </div>
     </div>
 
@@ -454,7 +495,7 @@ function initSmartSearch() {
         <input type="checkbox" id="bss-keyword-synonyms">
         Hledat i synonyma
       </label>
-      <span>Pro přesnou frázi použijte uvozovky.</span>
+      <span id="bss-phrase-help">Přesnou frázi dejte do uvozovek, např. „servisní knížka“. Synonyma se na ni nevztahují.</span>
     </div>
 
       <div class="bss-checkboxes">
@@ -496,6 +537,7 @@ function initSmartSearch() {
     createLoadMoreButton();
     setupDropdowns();
     setupSliders();
+    setupVehicleLookup();
     setupKmPicker();
     restoreSavedFilters();
     restoreTransferredSearch();
@@ -596,39 +638,148 @@ function parseKmLimit(value) {
     return digits ? Number(digits) : null;
 }
 
-// Pole nájezdu: jen číslice (písmena se odmítnou), nabídka s předvolbami
+// Fokus zůstává na vstupu. Čtečka sleduje zvýrazněnou položku přes aria-activedescendant.
+function setupPicker(input, list, choose, refresh) {
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-controls", list.id);
+    input.setAttribute("aria-autocomplete", refresh ? "list" : "none");
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", input.getAttribute("aria-label") || input.labels[0].textContent);
+    let active;
+    function highlight(item) {
+        active?.setAttribute("aria-selected", "false");
+        active = item;
+        input.removeAttribute("aria-activedescendant");
+        if (!item) return;
+        item.setAttribute("aria-selected", "true");
+        input.setAttribute("aria-activedescendant", item.id);
+        item.scrollIntoView({ block: "nearest" });
+    }
+    function close() {
+        highlight(null);
+        list.hidden = true;
+        input.setAttribute("aria-expanded", "false");
+    }
+    function open() {
+        close();
+        refresh?.();
+        if (!list.children.length) return;
+        Array.from(list.children).forEach((item, index) => {
+            item.id = list.id + "-" + index;
+            item.setAttribute("role", "option");
+            item.setAttribute("aria-selected", "false");
+        });
+        list.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+    }
+    function select(item) {
+        close();
+        choose(item);
+    }
+    close();
+    input.addEventListener("focus", open);
+    input.addEventListener("click", () => { if (list.hidden) open(); });
+    input.addEventListener("input", open);
+    input.addEventListener("blur", close);
+    list.addEventListener("mousedown", event => event.preventDefault());
+    list.addEventListener("click", event => {
+        const item = event.target.closest("li");
+        if (item) select(item);
+    });
+    input.addEventListener("keydown", event => {
+        if (event.isComposing) return;
+        const key = event.key;
+        if (key === "Tab") return close();
+        if (key === "Escape") {
+            if (list.hidden && !refresh) return;
+            close();
+        } else if (key === "ArrowDown" || key === "ArrowUp") {
+            if (list.hidden) open();
+            if (list.hidden) return;
+            highlight(key === "ArrowDown" ? active?.nextElementSibling || list.firstElementChild
+                : active?.previousElementSibling || list.lastElementChild);
+        } else if (key === "Enter" && !list.hidden && (active || refresh)) {
+            select(active || list.firstElementChild);
+        } else return;
+        event.preventDefault();
+    });
+}
+
+function setupVehicleLookup() {
+    const input = document.getElementById("bss-lookup");
+    const list = document.getElementById("bss-lookup-list");
+    const info = document.getElementById("bss-lookup-info");
+    const compact = text => normalizeText(text).replace(/[\s.-]+/g, "");
+    const catalog = Object.entries(ACTIVE_DATA).flatMap(([brand, { name, models }]) =>
+        ["", ...models].map(model => ({
+            brand, model, make: normalizeText(name), label: model ? name + " " + model : name,
+            full: compact(name + model), short: compact(model),
+            aliases: (MODEL_ALIASES[model] || MODEL_CONTEXT_PATTERNS[model] || [])
+                .map(pattern => new RegExp("^(?:" + pattern + ")$", "u"))
+        })));
+    const clear = () => { input.value = ""; info.textContent = ""; };
+    input.addEventListener("blur", clear);
+    input.addEventListener("keydown", event => { if (event.key === "Escape") clear(); });
+    setupPicker(input, list, item => {
+        const { brand, model } = item.dataset;
+        document.getElementById("bss-brand").value = brand;
+        populateModels(brand, model);
+        clear();
+        info.textContent = "Vybráno " + item.textContent;
+        document.getElementById("bss-model").dispatchEvent(new Event("change", { bubbles: true }));
+    }, () => {
+        list.replaceChildren();
+        info.textContent = "";
+        const raw = normalizeText(input.value.trim()), query = compact(raw);
+        if (!query) return;
+        const matches = [];
+        for (const entry of catalog) {
+            const { full, short, aliases, make } = entry;
+            if (needsBrandCheck(entry.brand) && /^(seat|cupra)\s/.test(raw) && !raw.startsWith(make + " ")) continue;
+            const code = raw.startsWith(make + " ") ? raw.slice(make.length).trim() : raw;
+            const rank = full === query || short === query ? 0
+                : aliases.some(re => re.test(code)) ? 1
+                : short.startsWith(query) || full.startsWith(query) ? 2
+                : short.includes(query) ? 3 : 4;
+            if (rank < 4) matches.push({ entry, rank });
+        }
+        matches.sort((a, b) => a.rank - b.rank);
+        for (const { entry } of matches.slice(0, 10)) {
+            const item = document.createElement("li");
+            item.textContent = entry.label;
+            item.dataset.brand = entry.brand;
+            item.dataset.model = entry.model;
+            list.append(item);
+        }
+        if (!matches.length) info.textContent = "Žádná shoda";
+    });
+}
+
 function setupKmPicker() {
     const input = document.getElementById("bss-km-max");
     const list = document.getElementById("bss-km-list");
-    if (!input || !list) return;
+    input.addEventListener("input", () => { input.value = input.value.replace(/\D/g, ""); });
+    input.addEventListener("blur", () => { input.value = formatKm(parseKmLimit(input.value)); });
+    setupPicker(input, list, item => {
+        input.value = formatKm(parseKmLimit(item.dataset.value));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+}
 
-    const open = () => { list.hidden = false; };
-    const close = () => { list.hidden = true; };
-
-    input.addEventListener("focus", open);
-    input.addEventListener("click", open);
-    input.addEventListener("input", () => {
-        input.value = input.value.replace(/\D/g, "");
-    });
-    input.addEventListener("blur", () => {
-        input.value = formatKm(parseKmLimit(input.value));
-    });
-    input.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") close();
-    });
-
-    list.querySelectorAll("li").forEach((li) => {
-        li.addEventListener("mousedown", (e) => {
-            e.preventDefault(); // fokus zůstane v poli, hodnota se zapíše níže
-            input.value = formatKm(parseKmLimit(li.dataset.value));
-            input.dispatchEvent(new Event("change", { bubbles: true }));
-            close();
-        });
-    });
-
-    document.addEventListener("mousedown", (e) => {
-        if (!e.target.closest || !e.target.closest(".bss-km-wrap")) close();
-    });
+// Několik sousedních poloh se zaokrouhluje na stejnou cenu.
+function stepPrice(event) {
+    const direction = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+    if (!direction) return;
+    event.preventDefault();
+    const slider = event.currentTarget;
+    const current = sliderToPrice(slider.value);
+    let position = slider.valueAsNumber;
+    do {
+        position += direction;
+        if (position < Number(slider.min) || position > Number(slider.max)) return;
+    } while (sliderToPrice(position) === current);
+    slider.value = position;
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 // Přesné meze drží vstupní pole. Jezdce jen zobrazují nejbližší dostupnou polohu.
@@ -637,6 +788,7 @@ function setupSliders() {
         for (const lower of [true, false]) {
             const slider = document.getElementById("bss-" + key + (lower ? "-min" : "-max"));
             const field = document.getElementById("bss-" + key + (lower ? "-from" : "-to"));
+            if (key === "price") slider.addEventListener("keydown", stepPrice);
             slider.addEventListener("input", () => {
                 const pos = Number(slider.value);
                 const value = key === "price" ? sliderToPrice(pos) : pos;
@@ -675,6 +827,8 @@ function updateSlidersUI() {
         min.style.zIndex = left > 95 ? "3" : "2";
 
         const format = price ? formatPriceLabel : String;
+        min.setAttribute("aria-valuetext", from === null ? "Bez omezení" : format(from));
+        max.setAttribute("aria-valuetext", to === null ? "Bez omezení" : format(to));
         get("label").textContent = from === null && to === null ? "Bez omezení"
             : from === null ? "Do " + format(to)
             : to === null ? "Od " + format(from)
@@ -738,6 +892,13 @@ function restoreSavedFilters() {
 }
 
 function fillFilterForm(filters) {
+    // Starší uložené filtry měly obě značky pod klíčem seat.
+    if (!IS_MOTO && filters.brand === "seat" && typeof filters.model === "string") {
+        const model = filters.model.replace(/^Cupra /, "");
+        if (seatCupraNames.get(normalizeText(model)) === "cupra") {
+            filters = { ...filters, brand: "cupra", model };
+        }
+    }
     document.getElementById("bss-brand").value = filters.brand || "";
     populateModels(filters.brand, filters.model);
 
@@ -861,6 +1022,10 @@ function setupFilterSummary(panel) {
         field("price-from").placeholder = "Od (" + unit + ")";
         field("price-to").placeholder = "Do (" + unit + ")";
         field("price-label").textContent = field("price-label").textContent.replace(/Kč|€/g, unit);
+        for (const id of ["price-min", "price-max"]) {
+            const slider = field(id);
+            slider.setAttribute("aria-valuetext", slider.getAttribute("aria-valuetext").replace(/Kč|€/g, unit));
+        }
         const dirty = Object.keys(draft).some(key => draft[key] !== applied[key]) ||
             !!panel.querySelector("input:invalid");
         field("count").textContent = "(" + chips(draft).filter(chip => chip.advanced).length + ")";
@@ -1464,6 +1629,11 @@ function evaluateSingleAd(ad, filters, mustHaveWords, mustNotHaveWords) {
         source: ad._bssDetail ? "detail" : "listing",
         excerpt: excerptOf(rawText, normalizedText, match, index), confidence
     });
+    if (needsBrandCheck(filters.brand)) {
+        const make = seatOrCupra(title, normalizedText);
+        if (!make) uncertain ||= "Značka – chybí údaj";
+        else if (make !== filters.brand) conflict ||= "Jiná značka – " + ACTIVE_DATA[make].name;
+    }
     const modelHit = filters.model ? findOfferedModel(offeredModelText(normalizedText), filters.model) : null;
     adStats.evidence.model = modelHit ? textEvidence(modelHit, "medium") : null;
     if (filters.model && !modelHit) conflict ||= "Model nenalezen";
@@ -1920,6 +2090,11 @@ const DETAIL_TTL_MS = 15 * 60 * 1000;
 function needsDetailData(stats, filters, normalized = "", title = "") {
     const keywords = checkKeywords(normalized, filters);
     if (keywords.blocked) return false;
+    if (needsBrandCheck(filters.brand)) {
+        const make = seatOrCupra(title, normalized);
+        if (!make) return true;
+        if (make !== filters.brand) return false;
+    }
     if (filters.model && !modelMatches(normalized, filters.model)) {
         // Zkrácený výpis bez modelu ověříme. Jednoznačný nadpis jiné řady přeskočíme.
         const brand = ACTIVE_DATA[filters.brand];
