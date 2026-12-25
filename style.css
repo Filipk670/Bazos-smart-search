@@ -37,11 +37,63 @@
 
 .bss-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px;
 }
 
+@media (max-width: 1000px) {
+    .bss-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+    .bss-grid { grid-template-columns: minmax(0, 1fr); }
+    .bss-header, .bss-actions { flex-wrap: wrap; }
+}
+
+.bss-advanced {
+    margin: 14px 0 10px;
+    border-block: 1px solid #eee;
+}
+
+.bss-advanced summary {
+    padding: 10px 0;
+    cursor: pointer;
+    font-weight: 600;
+    color: #333;
+}
+
+.bss-advanced .bss-field { grid-column: span 2; }
+@media (max-width: 1000px) {
+    .bss-advanced .bss-field { grid-column: 1 / -1; }
+}
+.bss-advanced .bss-checkboxes { margin: 12px 0; }
+
+#bss-applied {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+    color: #555;
+}
+
+#bss-applied button, #bss-undo {
+    border: 1px solid #ffbd8e;
+    border-radius: 16px;
+    padding: 5px 10px;
+    max-width: 100%;
+    background: #fff5ec;
+    color: #773300;
+    font: inherit;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+#bss-applied button:disabled { cursor: default; background: #fafafa; border-color: #ccc; color: #555; }
+#bss-applied button:enabled:hover, #bss-undo:hover { background: #ffe1ca; }
+#bss-draft { font-size: 13px; font-weight: 600; color: #863900; }
+
 .bss-field {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -82,7 +134,104 @@
     gap: 6px;
 }
 
+.bss-location {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+}
+
+#bss-gps-status, #bss-site-note { grid-column: 1 / -1; color: #555; }
+#bss-gps-status:empty, #bss-site-note:empty { display: none; }
+#bss-show-map, #bss-close-map {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: 600 12px Arial, sans-serif;
+    color: #994000;
+    cursor: pointer;
+    text-decoration: underline;
+}
+#bss-close-map { font-size: 21px; text-decoration: none; padding: 0 4px; }
+.bss-popup {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    box-sizing: border-box;
+    width: min(320px, 100vw - 16px);
+    max-height: calc(100vh - 16px);
+    padding: 12px;
+    border: 1px solid #e1d6ce;
+    border-radius: 12px;
+    background: white;
+    color: #292421;
+    font: 14px/1.35 Arial, sans-serif;
+    box-shadow: 0 6px 26px #36240f30;
+}
+.bss-popup small { display: block; margin-top: 6px; color: #555; }
+#bss-country {
+    grid-column: 1 / -1;
+    justify-self: start;
+    background: none;
+    border: 0;
+    padding: 0;
+    color: #994000;
+    cursor: pointer;
+    text-decoration: underline;
+}
+#bss-country:disabled { color: #666; text-decoration: none; cursor: default; }
+#bss-city { width: 100%; margin-top: 5px; }
+#bss-places { max-height: 155px; overflow-y: auto; margin: 6px 0; }
+#bss-places button, #bss-last-place {
+    width: 100%;
+    text-align: left;
+    border: 0;
+    border-bottom: 1px solid #eee;
+    background: white;
+    padding: 8px;
+    cursor: pointer;
+}
+#bss-last-place { margin-bottom: 6px; color: #843900; }
+#bss-places button:hover, #bss-last-place:hover { background: #fff1e6; }
+#bss-gps {
+    padding: 9px;
+    border: 0;
+    border-radius: 6px;
+    width: 100%;
+    background: #fff1e6;
+    color: #843900;
+    font-weight: bold;
+    cursor: pointer;
+}
+#bss-map {
+    position: relative;
+    overflow: hidden;
+    aspect-ratio: 1;
+    margin-top: 6px;
+    background: #eef0eb;
+    border-radius: 7px;
+}
+#bss-map img { position: absolute; width: 256px; height: 256px; max-width: none; }
+#bss-map::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: var(--diameter);
+    height: var(--diameter);
+    box-sizing: border-box;
+    border-radius: 50%;
+    border: 2px solid #d54d00;
+    background: radial-gradient(circle, #c64200 4px, white 5px 6px, #ff690026 7px);
+}
+
+.bss-range.bss-radius {
+    align-items: center;
+    font-size: 13px;
+    color: #555;
+}
+
 .bss-range input {
+    min-width: 0;
     width: 100%;
     box-sizing: border-box;
 }
