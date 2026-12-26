@@ -1,21 +1,24 @@
 # Bazoš Smart Search
 
-[Novinky ve verzi 0.8.0](RELEASE_NOTES.md) · [Stažení vydaných verzí](https://github.com/Filipk670/Bazos-smart-search/releases)
+[Novinky ve verzi 0.9.0](RELEASE_NOTES.md) · [Stažení vydaných verzí](https://github.com/Filipk670/Bazos-smart-search/releases)
 
-<img width="1265" height="349" alt="Snímek obrazovky 2026-10-30 165838" src="https://github.com/user-attachments/assets/eb6165d7-8515-49f9-bc32-ac2e12cf6e87" />
+Rozšíření pro Chrome, Brave a Edge pomáhá hledat auta a motorky na českém i slovenském Bazoši. Z textu inzerátů získává rok výroby, výkon, nájezd, palivo u aut a objem motoru u motorek. Podle těchto údajů můžete nabídky filtrovat a u nejasných hodnot si zobrazit příslušnou část inzerátu.
 
-Chytré filtrování pro český a slovenský Bazoš (`auto.bazos.cz`, `motorky.bazos.cz`, `auto.bazos.sk` a `motocykle.bazos.sk`). Rozšíření přidává pokročilé filtry, skrývá nabídky dílů a na pozadí načítá další inzeráty.
+## Novinky ve verzi 0.9.0
 
-## Hlavní funkce
-<img width="747" height="196" alt="Snímek obrazovky 2026-10-30 170125" src="https://github.com/user-attachments/assets/830201dd-867d-410f-925f-569a6b2d894c" />
+- **Česko a Slovensko** – vyhledejte obec nebo zadejte PSČ, nastavte okruh a zobrazte ho na mapě. Můžete také použít aktuální polohu.
+- **Našeptávání značek a modelů** – zkuste třeba `320d` nebo `mt07`. Seat a Cupra mají vlastní seznamy modelů.
+- **Tři režimy přesnosti** – zvolte, jestli chcete nejisté nabídky skrýt, zkontrolovat zvlášť nebo zobrazit mezi výsledky.
+- **Přesné rozsahy** – ručně zadáte i rok 1985 nebo cenu 1 250 000 Kč. Posuvníky ostatní hodnoty nepřepíšou.
+- **Průběh hledání pod inzeráty** – sledujte počet nových shod, zastavte načítání a pokračujte od stejného místa.
 
-*   **Pokročilé filtry:** Filtrování podle výkonu (kW/PS/HP), roku výroby, maximálního nájezdu, objemu motoru (ccm) a přesného modelu.
-*   **Chytrá extrakce dat:** Skript čte texty inzerátů a automaticky z nich vytahuje skryté parametry, které Bazoš normálně neumí filtrovat. Zvládá přečíst i české patvary jako `najeto 185tkm` nebo `396xxx`.
-*   **Vizuální štítky:** Ke každému inzerátu rovnou přidává barevné štítky s palivem, rokem a výkonem.
-*   **Auto-Fetch (Nekonečné načítání):** Pokud tvému přísnému filtru vyhovují na první stránce jen 2 auta, addon sám na pozadí bleskově projde další stránky Bazoše a dosype ti na obrazovku další vyhovující inzeráty.
-*   **Odstranění plevele:** Automaticky skrývá inzeráty na náhradní díly, vraky, pneumatiky a výkupy.
-*   **Kontrola VIN:** Pokud prodejce uvede v textu VIN kód, addon vygeneruje tlačítko pro rychlé ověření historie vozidla přes Autokuk.cz.
-*   **Čistý design:** Možnost jedním kliknutím skrýt levé menu kategorií a původní Bazoš vyhledávání pro maximální přehlednost.
+## Jak začít
+
+1. Po instalaci otevřete [auta v Česku](https://auto.bazos.cz/), [motorky v Česku](https://motorky.bazos.cz/), [auta na Slovensku](https://auto.bazos.sk/) nebo [motorky na Slovensku](https://motocykle.bazos.sk/).
+2. Vyberte značku a model, nastavte své požadavky a klikněte na **Filtrovat inzeráty**. Při změně země zkontrolujte cenu. Částka se mezi Kč a € nepřepočítává.
+3. Rozbalte přehled výsledků a zapněte **Ukázat nabídky k ověření**, pokud chcete projít i nabídky s nejasnými údaji. Kliknutím na štítek parametru zobrazíte zdroj a míru jistoty.
+
+Rozšíření umí také skrýt nabídky dílů a poptávky, nabídnout odkaz na kontrolu VIN přes Autokuk.cz a skrýt původní vyhledávání nebo levé menu Bazoše.
 
 ## Ovládání filtrů
 
@@ -73,22 +76,18 @@ Výrazy oddělujte čárkou. Hledání rozlišuje celá slova, ignoruje velikost
 - **Hledat i synonyma** rozšíří hledání v obou polích pro tažné zařízení, automatickou převodovku, pohon 4×4 a klimatizaci. Třeba `automat` najde i DSG, zatímco samotná automatická klimatizace požadavek nesplní.
 - Uvozovky zachovají přesnou frázi i při zapnutých synonymech. Výraz `„tažné zařízení“` vyžaduje obě slova vedle sebe. Čárka uvnitř uvozovek patří do fráze.
 
-## 🛠️ Instalace (Chrome, Brave, Edge)
+## Instalace v Chromu, Brave a Edge
 
-Jelikož rozšíření zatím není v oficiálním obchodu Chrome Web Store, instaluje se v režimu pro vývojáře:
+1. V [přehledu vydání](https://github.com/Filipk670/Bazos-smart-search/releases) stáhněte `Bazos-Smart-Search-v0.9.0.zip` a rozbalte ho do složky, kterou ponecháte v počítači.
+2. Otevřete správu rozšíření přes `chrome://extensions/`, `brave://extensions/` nebo `edge://extensions/`.
+3. Zapněte **Režim pro vývojáře** a klikněte na **Načíst rozbalené**.
+4. Vyberte složku přímo obsahující `manifest.json`. Otevřete výpis aut nebo motorek na Bazoši. Panel se objeví nad inzeráty.
 
-1. V [přehledu vydání](https://github.com/Filipk670/Bazos-smart-search/releases) stáhněte soubor `Bazos-Smart-Search-v0.8.0.zip` a rozbalte ho do složky, kterou ponecháte v počítači. Pro vývoj můžete použít také **Code → Download ZIP**.
-2. Otevřete prohlížeč a do adresního řádku zadejte:
-   * Chrome: `chrome://extensions/`
-   * Brave: `brave://extensions/`
-   * Edge: `edge://extensions/`
-3. Vpravo nahoře zapněte **Režim pro vývojáře** (Developer mode).
-4. Klikněte na **Načíst rozbalené** (Load unpacked) a vyberte složku přímo obsahující `manifest.json`.
-5. Hotovo! Otevřete [auto.bazos.cz](https://auto.bazos.cz) nebo [motorky.bazos.cz](https://motorky.bazos.cz) a chytrý panel se automaticky zobrazí nahoře nad inzeráty.
+### Aktualizace z verze 0.8.0
 
-### Aktualizace rozbaleného rozšíření
+Do původní instalační složky zkopírujte celý obsah nového balíčku včetně souborů `location.js`, `postal-cz.js` a `postal-sk.js`. Ve správě rozšíření obnovte Bazoš Smart Search, ověřte verzi **0.9.0** a znovu načtěte otevřené stránky Bazoše.
 
-Nahraďte soubory v původní instalační složce obsahem nového balíčku. Ve správě rozšíření klikněte u Bazoš Smart Search na ikonu obnovení. Zkontrolujte verzi 0.8.0 a obnovte otevřené stránky Bazoše.
+Rozšíření nově funguje i na `auto.bazos.sk` a `motocykle.bazos.sk`. Přístup k poloze je volitelný.
 
 ## Technologie
 
@@ -139,6 +138,15 @@ U MT-03 platí dosavadní pravidlo do roku 2014 včetně 660 cm³ a od roku 2016
 | KTM 390 Adventure | [373,2 cm³ pro rok 2024](https://press.ktm.com/news-the-2024-ktm-390-adventure-brings-new-colourways-along-for-the-ride?id=188417&l=uk&menueid=5904) a [398,7 cm³ u nové generace R](https://press.ktm.com/news-ktm-390-adventure-r?id=221158&l=japan&menueid=7004). |
 | Triumph Street Triple | [Starší motor přibližně 675 cm³](https://www.triumphmotorcycles.co.uk/media-library/512C16C539124EC4A92BE0FBB761D8C8.pdf#page=145), [nová generace 765 cm³ v roce 2017](https://www.triumphmotorcycles.co.uk/our-story/brand-timeline) a [souběžné varianty S včetně 660 cm³](https://media.triumphmotorcycles.co.uk/image/upload/q_auto:eco/sitecoremedialibrary/media-library/files/central-marketing-team/tyre%20selector/issue%2029/ts_jp_29.pdf#page=17). |
 | Triumph Speed Triple | [Generace 1050 a 1200 podle ročníku](https://media.triumphmotorcycles.co.uk/image/upload/q_auto:eco/sitecoremedialibrary/media-library/files/central-marketing-team/tyre%20selector/issue%2029/ts_jp_29.pdf#page=16) a [objem 1160 cm³ u 1200 RS](https://www.triumphmotorcycles.co.uk/motorcycles/roadsters/speed-triple/speed-triple-1200-rs). |
+
+<details>
+<summary>Archivní snímky staršího rozhraní</summary>
+
+<img width="1265" height="349" alt="Ukázka staršího rozhraní 1" src="https://github.com/user-attachments/assets/eb6165d7-8515-49f9-bc32-ac2e12cf6e87" />
+
+<img width="747" height="196" alt="Ukázka staršího rozhraní 2" src="https://github.com/user-attachments/assets/830201dd-867d-410f-925f-569a6b2d894c" />
+
+</details>
 
 ## 📄 Licence
 
