@@ -19,6 +19,12 @@ async function testPanel() {
     check(el("count").textContent === "(1)" && el("undo").hidden, "výchozí volby");
     check(!document.querySelector("details").open, "sbalení");
     check(el(IS_MOTO ? "ccm-min" : "fuel"), "pole pro daný web");
+    const advancedFilters = document.querySelector(".bss-advanced");
+    check(advancedFilters.contains(el("power-min")) === IS_MOTO, "umístění výkonu");
+    if (IS_MOTO) check(advancedFilters.contains(el("ccm-max")), "objem v pokročilých filtrech");
+    for (const id of ["brand", "model", "year-from", "price-to", "km-max"]) {
+        check(!advancedFilters.contains(el(id)) && el(id).getClientRects().length, "základní filtr " + id);
+    }
     const native = document.querySelector('[name="hlokalita"]');
     check(native.hidden && el("radius").value === "35", "skrytý formulář Bazoše");
     const key = (input, key) => input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
@@ -79,10 +85,12 @@ async function testPanel() {
     key(km, "ArrowDown");
     key(km, "ArrowDown");
     key(km, "Enter");
-    check(getFormFilters().kmMax === 25000 && el("km-list").hidden, "předvolba nájezdu");
+    const firstMileage = IS_MOTO ? 1000 : 25000;
+    check(getFormFilters().kmMax === firstMileage && el("km-list").hidden, "předvolba nájezdu");
+    check(el("km-list").lastElementChild.dataset.value === (IS_MOTO ? "75000" : "300000"), "nejvyšší předvolba");
     key(km, "ArrowUp");
     key(km, "Escape");
-    check(el("km-list").hidden && getFormFilters().kmMax === 25000, "zrušení předvolby");
+    check(el("km-list").hidden && getFormFilters().kmMax === firstMileage, "zrušení předvolby");
     key(km, "ArrowDown");
     check(key(km, "Tab") && el("km-list").hidden, "Tab nezachytí nabídka");
     el("undo").click();
@@ -92,13 +100,26 @@ async function testPanel() {
     const panel = el("panel");
     const footer = el("load-more-wrap");
     check(footer && !panel.contains(el("progress")) && footer.contains(el("pause")) && footer.contains(el("status")), "průběh dole");
-    if (IS_MOTO) check(!el("load-more-btn"), "bez stránkování");
-    else check(footer.nextElementSibling.matches(".strankovani") && el("load-more-btn").textContent === "Načíst další", "ovládání před stránkováním");
+    if (IS_SK) check(!el("load-more-btn"), "bez stránkování");
+    else check(!document.querySelector(".strankovani") && el("load-more-btn").textContent === "Načíst další", "nahrazení původního stránkování");
     if (IS_SK) {
         const advanced = panel.querySelector("details");
         advanced.open = true;
         check(innerWidth <= 560 && panel.scrollWidth <= panel.clientWidth, "šířka panelu " + innerWidth);
         advanced.open = false;
+    }
+    const ceiling = IS_SK ? 40000 : IS_MOTO ? 500000 : 1000000;
+    check(sliderToPrice(1000) === ceiling && priceToSlider(ceiling) === 1000, "strop ceny");
+    for (let i = 0; i <= 1000; i++) {
+        const price = sliderToPrice(i);
+        check(price <= ceiling && sliderToPrice(priceToSlider(price)) === price, "převod ceny " + i);
+    }
+    if (IS_MOTO && !IS_SK) {
+        edit("price-max", "900");
+        check(getFormFilters().priceMax === "450000", "cena motorky");
+        edit("price-max", "1000");
+        check(getFormFilters().priceMax === "500000", "horní mez motorky");
+        edit("price-to", "");
     }
     key(el("price-min"), "ArrowRight");
     check(el("price-from").value === (IS_SK ? "200" : "5000"), "první krok ceny šipkou");
@@ -116,6 +137,7 @@ async function testPanel() {
     edit("price-from", "123\u00a0456");
     edit("year-max", "2020");
     edit("power-min", "35,4");
+    check(el("count").textContent === (IS_MOTO ? "(2)" : "(1)"), "počet pokročilých filtrů");
     const precise = getFormFilters();
     check(precise.priceMin === "123456" && precise.priceMax === "1250000", "přesné ceny po změně roku");
     check(precise.yearMin === 1985 && precise.yearMax === 2020 && precise.powerMin === 35.4, "rok a výkon");
@@ -130,7 +152,6 @@ async function testPanel() {
     restoreSavedFilters();
     check(JSON.stringify(getFormFilters()) === JSON.stringify(precise), "obnovení přesných mezí");
     testLocation.search = "";
-    sessionStorage.removeItem(AUTOFETCH_KEY);
     localStorage.removeItem(STORAGE_KEY);
     el("undo").click();
     for (const key of ["year", "price", "power", ...(IS_MOTO ? ["ccm"] : [])]) {
@@ -138,7 +159,9 @@ async function testPanel() {
         const from = key + (slider ? "-from" : "-min"), to = key + (slider ? "-to" : "-max");
         edit(from, "2020");
         edit(to, "2010");
+        advancedFilters.open = false;
         el("submit").click();
+        if (IS_MOTO && !slider) check(advancedFilters.open, "rozbalení chybného pole " + key);
         check(el(to).validity.customError && !localStorage.getItem(STORAGE_KEY), "obrácené meze " + key);
         edit(to, "2020");
         check(el(to).validity.valid, "shodné meze " + key);
@@ -201,7 +224,7 @@ async function testPanel() {
     el("undo").click();
     edit("power-min", "67");
     edit("keywords-in", "<b>ABS</b>");
-    check(!el("undo").hidden && el("count").textContent === "(2)", "rozepsané volby");
+    check(!el("undo").hidden && el("count").textContent === (IS_MOTO ? "(3)" : "(2)"), "rozepsané volby");
     check(!el("applied").textContent.includes("ABS"), "oddělené aktivní volby");
     el("undo").click();
     check(!el("power-min").value && el("undo").hidden, "vrácení změn");
@@ -328,6 +351,23 @@ async function testPanel() {
     restoreTransferredSearch();
     check(el("power-min").value === "67" && !testLocation.hash, "obnovení výkonu");
     check(el("price-to").value === testLocation.searchParams.get("cenado"), "obnovení ceny");
+    if (!IS_SK) {
+        testLocation.href = searchOrigin(IS_SK) + "/";
+        fillFilterForm({ hideParts: false });
+        const row = id => '<div class="inzeraty inzeratyflex"><h2 class="nadpis"><a href="/inzerat/' +
+            id + '/test.php">Vozidlo ' + id + '</a></h2></div>';
+        footer.insertAdjacentHTML("beforebegin", row(1));
+        sleep = async () => {};
+        const requests = [];
+        window.fetch = async url => {
+            requests.push(url);
+            return { ok: true, text: async () => Array.from({ length: 29 }, (_, i) => row(i + 2)).join("") +
+                '<div class="strankovani"><b class="cisla">2</b><a href="/80/">3</a></div>' };
+        };
+        await processCurrentPageAds();
+        check(requests.length === 1 && requests[0].endsWith("/40/"), "odkaz po nahrazení stránkování");
+        check(activeSearch.visibleCount === 30 && !el("load-more-btn").hidden, "30 výsledků a ruční pokračování");
+    }
 }
 
 for (const host of ["auto.bazos.cz", "motorky.bazos.cz", "auto.bazos.sk", "motocykle.bazos.sk"]) {
@@ -336,7 +376,7 @@ for (const host of ["auto.bazos.cz", "motorky.bazos.cz", "auto.bazos.sk", "motoc
     writeFileSync(page, `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="img-src 'none'"><style>${readFileSync("style.css")}</style>
         <input hidden name="hlokalita"><input hidden name="humkreis" value="35">
         <div class="listainzerat inzeratyflex"></div>
-        ${host.startsWith("auto.") ? '<div class="strankovani"></div>' : ''}<output></output>
+        ${host.endsWith(".cz") ? '<div class="strankovani">Stránka: <b class="cisla">1</b><a href="/40/">2</a></div>' : ''}<output></output>
         <script>const testLocation = new URL("https://${host}/");
         // Lokální stránky v dočasném profilu sdílejí úložiště na rozdíl od čtyř domén.
         localStorage.clear();

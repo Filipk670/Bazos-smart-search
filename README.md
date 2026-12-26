@@ -24,9 +24,13 @@ Rozšíření umí také skrýt nabídky dílů a poptávky, nabídnout odkaz na
 
 Základní údaje a lokalitu nastavíte přímo v panelu. V části **Pokročilé filtry** najdete klíčová slova, skrytí dílů a poptávek i zacházení s nejistými údaji. Číslo v závorce zahrnuje i výchozí skrytí dílů a poptávek.
 
+U motorek jsou v základním panelu značka, model, rok výroby, cena, maximální nájezd a lokalita. **Výkon a objem motoru** najdete v pokročilých filtrech. Pro nájezd můžete vybrat předvolbu od 1 000 do 75 000 km nebo ručně zadat vlastní limit.
+
 Štítky ukazují použité filtry. Rozepsané změny potvrďte tlačítkem **Filtrovat inzeráty** nebo zrušte přes **Vrátit změny**. Poté můžete jednotlivé filtry rovnou odebrat křížkem. Odebráním značky zrušíte také její model. **Vymazat filtry i lokalitu** vrátí výchozí nastavení a otevře úvodní stránku daného webu.
 
 ### Průběh načítání
+
+Po otevření výpisu nebo použití filtrů rozšíření automaticky načítá další stránky, dokud nenajde alespoň **30 vyhovujících nabídek** nebo nedojde na konec výsledků. Při úzkém výběru může hledání trvat déle. Kdykoli ho můžete zastavit. Pokud Bazoš omezí požadavky nebo načítání selže, uvidíte upozornění.
 
 Pod posledním inzerátem najdete souhrn a tlačítko **Načíst další**, pokud má výpis další stránky. **Shody 12 (+4)** znamená 12 potvrzených nabídek celkem, z toho 4 z posledního načtení. **Detaily 8/14** znamená 8 zpracovaných detailů ze 14. **Zastavit** ponechá dosavadní výsledky. **Pokračovat** naváže na přerušenou stránku nebo detail se stejnými filtry.
 
@@ -40,7 +44,7 @@ V našeptávači i v předvolbách nájezdu se pohybujte šipkami ↑ a ↓. Ent
 
 ### Rok a cena
 
-Prázdná pole znamenají „Bez omezení“. Posuvník roku začíná rokem 1999, ručně lze zadat rok od 1970. Posuvník ceny končí na 1 000 000 Kč nebo 40 000 €. Vyšší i přesnější částku lze napsat přímo do pole, například `1 250 000`. Pohyb jezdce mění jen příslušnou hranici. Pokud je hodnota „Od“ vyšší než „Do“, panel před hledáním upozorní na chybu.
+Prázdná pole znamenají „Bez omezení“. Posuvník roku začíná rokem 1999, ručně lze zadat rok od 1970. Na českém webu končí posuvník ceny u motorek na **500 000 Kč** a u aut na 1 000 000 Kč. Na slovenském webu je horní hranice posuvníku 40 000 €. Vyšší i přesnější částku lze napsat přímo do pole, například `1 250 000`. Pohyb jezdce mění jen příslušnou hranici. Pokud je hodnota „Od“ vyšší než „Do“, panel před hledáním upozorní na chybu.
 
 ### Přesnost hledání
 
