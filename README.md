@@ -3,6 +3,10 @@
 [Novinky ve verzi 0.9.0](RELEASE_NOTES.md) · [Stažení vydaných verzí](https://github.com/Filipk670/Bazos-smart-search/releases)
 
 Rozšíření pro Chrome, Brave a Edge pomáhá hledat auta a motorky na českém i slovenském Bazoši. Z textu inzerátů získává rok výroby, výkon, nájezd, palivo u aut a objem motoru u motorek. Podle těchto údajů můžete nabídky filtrovat a u nejasných hodnot si zobrazit příslušnou část inzerátu.
+<img width="1680" height="598" alt="Snímek obrazovky 2026-12-26 192022" src="https://github.com/user-attachments/assets/cc882552-ab38-4732-9136-bb94dc066e50" />
+
+<img width="1004" height="236" alt="Snímek obrazovky 2026-12-26 192138" src="https://github.com/user-attachments/assets/b7241760-69eb-4fb8-8cc8-f4269dffc4fd" />
+
 
 ## Novinky ve verzi 0.9.0
 
